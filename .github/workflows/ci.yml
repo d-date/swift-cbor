@@ -124,9 +124,10 @@ jobs:
       - name: Check the CBOR API against the newest release
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tag=$(git tag --list --sort=-v:refname | awk '/^v?[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+          # Releases are tagged bare, like 1.0.0. A "v" tag would sort above every bare one.
+          tag=$(git tag --list --sort=-v:refname | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
           case "$tag" in
-            "" | 0.* | v0.*)
+            "" | 0.*)
               echo "The newest release is ${tag:-not tagged yet}. Releases before 1.0.0 promise no source stability, so there is no baseline to check against."
               exit 0
               ;;
