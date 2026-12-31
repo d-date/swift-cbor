@@ -146,6 +146,21 @@
       frames.removeLast()
     }
 
+    /// The frame for the key written from `start` to the end of the output.
+    func keyFrame(writtenAt start: Int) -> Frame {
+      let initial = bytes.span.withUnsafeBufferPointer { $0[start] }
+      guard initial >> 5 == 3 else { return .key(start: -1, end: -1) }
+      let headCount: Int
+      switch initial & 0x1F {
+      case 0..<24: headCount = 1
+      case 24: headCount = 2
+      case 25: headCount = 3
+      case 26: headCount = 5
+      default: headCount = 9
+      }
+      return .key(start: start + headCount, end: bytes.count)
+    }
+
     /// An empty map in place of a value slot that was left empty.
     func fillEmptySlot(since start: Int) {
       if bytes.count == start { bytes.append(0xA0) }
@@ -341,7 +356,9 @@
       public mutating func valueSerializer() throws(SerializationError) -> CBORDirectSerializer {
         guard awaitingValue else { throw .custom("valueSerializer() must follow keySerializer()", at: output.path) }
         awaitingValue = false
+        let keyStart = pendingSlot
         settle()
+        output.setTopFrame(output.keyFrame(writtenAt: keyStart))
         pendingSlot = output.bytes.count
         return CBORDirectSerializer(output: output)
       }

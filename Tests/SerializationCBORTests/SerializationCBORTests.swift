@@ -303,6 +303,21 @@
       #expect(path(FirstEntry.self, [0xA2, 0x61, 0x61, 0x01] + badB) == "b")
       #expect(path(FirstElement.self, [0x82, 0x01, 0x62, 0xC3, 0x28]) == StructurePath([.index(1)]).description)
       #expect(path([String: Int].self, [0xA2, 0x61, 0x61, 0x01, 0x61, 0xFF, 0x02]) != "a")
+      #expect(path(ExpectsSecond.self, [0xA2, 0x61, 0x61, 0x01, 0x61, 0xFF, 0x02]) == StructurePath([]).description)
+    }
+
+    @Test func aValueWrittenAfterItsKeySerializerSeesTheKey() {
+      do {
+        _ = try CBORSerializer().serialize(TwoStepEntry())
+        Issue.record("expected a failure")
+      } catch {
+        #expect(error.structurePath?.description == "a")
+      }
+    }
+
+    @Test func definiteBytesAreLentFromTheInput() throws {
+      #expect(try CBORDeserializer().deserialize(Lent.self, from: Data([0x42, 0x01, 0x02])).borrowed)
+      #expect(try !CBORDeserializer().deserialize(Lent.self, from: Data([0x5F, 0x41, 0x01, 0xFF])).borrowed)
     }
 
     @Test func float16RoundsDoublesOnce() throws {
@@ -389,5 +404,48 @@
 
   struct Empty: CommonSerializable {
     func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {}
+  }
+
+  /// Reads the first entry of a map, then expects the next one in order.
+  struct ExpectsSecond: CommonDeserializable {
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> ExpectsSecond {
+      var fields = try deserializer.beginStruct()
+      _ = try fields.nextKey()
+      _ = try fields.nextValue().deserialize(Int.self)
+      _ = try fields.expectField(required: true) { _ in true }?.deserialize(Int.self)
+      try fields.finish()
+      return ExpectsSecond()
+    }
+  }
+
+  struct Refuse: CommonSerializable {
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      throw .custom("refused", at: serializer.structurePath)
+    }
+  }
+
+  struct TwoStepEntry: CommonSerializable {
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      var map = try serializer.beginDictionary(pairCount: 1)
+      try map.keySerializer().serialize("a")
+      try Refuse().serialize(to: map.valueSerializer())
+      try map.finish()
+    }
+  }
+
+  /// Whether the deserializer lent the bytes from its input.
+  struct Lent: CommonDeserializable {
+    let borrowed: Bool
+
+    private struct Visitor: DeserializationBytesVisitor {
+      typealias DeserializedValue = Bool
+
+      func visitBytes(_ span: RawSpan) throws(DeserializationError) -> Bool { false }
+      func visitBorrowedBytes(_ span: RawSpan) throws(DeserializationError) -> Bool { true }
+    }
+
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> Lent {
+      Lent(borrowed: try deserializer.deserializeBytes(Visitor()))
+    }
   }
 #endif

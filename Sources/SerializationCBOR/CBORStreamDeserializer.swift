@@ -357,12 +357,12 @@
     public consuming func deserializeBytes<V: DeserializationBytesVisitor & ~Copyable>(_ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
       let byte = try convert(reader) { () throws(CBORError) in try reader.pointee.head() }
       guard byte >> 5 == 2 else { throw mismatch(expected: "byte string") }
-      return try Self.visitBytes(reader, byte, visitor)
+      return try visitBytes(byte, visitor)
     }
 
-    /// A definite byte string is handed to the visitor where it lies in the input.
-    @_lifetime(immortal)
-    private static func visitBytes<V: DeserializationBytesVisitor & ~Copyable>(_ reader: UnsafeMutablePointer<CBORReader>, _ byte: UInt8, _ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
+    /// A definite byte string is lent to the visitor from the input, which outlives the deserializer.
+    @_lifetime(copy self)
+    private func visitBytes<V: DeserializationBytesVisitor & ~Copyable>(_ byte: UInt8, _ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
       reader.pointee.outstanding = false
       reader.pointee.decoder.offset += 1
       let count = try convert(reader) { () throws(CBORError) in try reader.pointee.decoder.length(byte & 0x1F) }
@@ -372,7 +372,7 @@
         return try visitor.visitBytes(bytes.span.bytes)
       }
       let slice = try convert(reader) { () throws(CBORError) in try reader.pointee.decoder.take(count) }
-      return try visitor.visitBytes(RawSpan(_unsafeBytes: slice))
+      return try visitor.visitBorrowedBytes(_overrideLifetime(RawSpan(_unsafeBytes: slice), copying: self))
     }
 
     public mutating func deserializeNil() throws(DeserializationError) -> Bool {
@@ -405,7 +405,7 @@
         if n <= UInt64(Int64.max) { return try visitor.visit(-1 - Int64(n)) }
         return try visitor.visit(-1 - Int128(n))
       case 2:
-        return try Self.visitBytes(reader, byte, visitor)
+        return try visitBytes(byte, visitor)
       case 3:
         return try visitor.visitString(try deserialize(String.self))
       case 4:
@@ -691,6 +691,7 @@
           text = try peek.take(count)
           ascii = try peek.validateText(text)
         } catch {
+          reader.pointee.setTopFrame(.other)
           throw DeserializationError(error, at: reader.pointee.path)
         }
         guard matchingClosure(UTF8Span(unchecked: Span(_unsafeBytes: text), isKnownASCII: ascii)) else { return nil }
