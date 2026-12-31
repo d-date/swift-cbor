@@ -81,15 +81,18 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
 /// simple values 0–19 are still read. A protocol that forbids them checks the
 /// decoded value.
 public struct CBORDecodingOptions: Hashable, Sendable {
-  /// The deepest nesting accepted, counting the top-level item as 1.
+  /// The deepest nesting accepted, counting the top-level item as 1; deeper
+  /// input throws ``CBORError/nestingTooDeep``.
   ///
-  /// Decoding, comparing and releasing a value recurse once per level, and one
-  /// level of nesting costs the sender a single byte (`81 81 81 …`), so an
-  /// unbounded depth is a stack overflow on input of the attacker's choosing.
+  /// Decoding, comparing and releasing a value recurse once per level, so a
+  /// large value costs stack. One level of nesting costs the sender a single
+  /// byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of
+  /// the attacker's choosing.
   public var maxDepth: Int
 
-  /// Whether indefinite-length strings, arrays and maps (§3.2) are read.
-  /// Protocols that require deterministic encoding (§4.2.1) turn this off.
+  /// Whether indefinite-length strings, arrays and maps (§3.2) are read; when
+  /// off, they throw ``CBORError/indefiniteLengthNotAllowed``. Protocols that
+  /// require deterministic encoding (§4.2.1) turn this off.
   public var allowsIndefiniteLength: Bool
 
   /// A depth that real documents stay far below (COSE, CWT and mdoc nest under
@@ -97,6 +100,8 @@ public struct CBORDecodingOptions: Hashable, Sendable {
   /// thread's, still decodes.
   public static let defaultMaxDepth = 64
 
+  /// Options with ``defaultMaxDepth`` and indefinite lengths accepted unless
+  /// given otherwise.
   public init(maxDepth: Int = defaultMaxDepth, allowsIndefiniteLength: Bool = true) {
     self.maxDepth = maxDepth
     self.allowsIndefiniteLength = allowsIndefiniteLength

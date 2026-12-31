@@ -14,23 +14,30 @@
 /// label lookup it means. Equality ignores the order, as §5.6.1 does; the
 /// encoding keeps it, so compare ``entries`` to tell two orders apart.
 public struct CBORMap: Hashable, Sendable, Sequence {
+  /// One key and its value.
   public struct Entry: Hashable, Sendable {
+    /// The entry's key, unique in its map.
     public let key: CBORValue
+    /// The entry's value.
     public let value: CBORValue
   }
 
+  /// The entries in the order the map holds them.
   public private(set) var entries: [Entry] = []
   /// Built once a map outgrows ``indexThreshold`` entries; a scan is faster below it.
   private var positions: [CBORValue: Int]?
 
   private static var indexThreshold: Int { 8 }
 
+  /// An empty map.
   public init() {}
 
   init(minimumCapacity: Int) {
     entries.reserveCapacity(minimumCapacity)
   }
 
+  /// A map of `entries` in the order given, appended one by one; throws as
+  /// ``append(_:_:)`` does.
   public init(_ entries: some Sequence<(CBORValue, CBORValue)>) throws(CBORError) {
     for (key, value) in entries {
       try append(key, value)
@@ -46,10 +53,15 @@ public struct CBORMap: Hashable, Sendable, Sequence {
     }
   }
 
+  /// The number of entries.
   public var count: Int { entries.count }
+  /// Whether the map has no entries.
   public var isEmpty: Bool { entries.isEmpty }
+  /// The keys in the order the map holds them.
   public var keys: [CBORValue] { entries.map(\.key) }
 
+  /// The value of the key equal to `key` under ``CBORValue``'s equality, or
+  /// `nil` if the map has none. A scan up to 8 entries, a hash lookup beyond.
   public subscript(key: CBORValue) -> CBORValue? {
     position(of: key).map { entries[$0].value }
   }
@@ -66,6 +78,12 @@ public struct CBORMap: Hashable, Sendable, Sequence {
     }
   }
 
+  /// Adds an entry after the others.
+  ///
+  /// Throws ``CBORError/duplicateMapKey`` if the map already holds a key equal
+  /// to `key` (so `.float(1)` after `.double(1)` throws), and
+  /// ``CBORError/unsupportedMapKey`` if `key` is or holds a `.raw` item. The
+  /// map is unchanged when it throws.
   public mutating func append(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
     try Self.validate(key)
     try appendUnchecked(key, value)
@@ -92,14 +110,17 @@ public struct CBORMap: Hashable, Sendable, Sequence {
     }
   }
 
+  /// Iterates over ``entries``.
   public func makeIterator() -> IndexingIterator<[Entry]> {
     entries.makeIterator()
   }
 
+  /// Whether both maps hold the same pairs, in any order (§5.6.1).
   public static func == (lhs: CBORMap, rhs: CBORMap) -> Bool {
     lhs.count == rhs.count && lhs.entries.allSatisfy { rhs[$0.key] == $0.value }
   }
 
+  /// Hashes the pairs independently of their order, as ``==(_:_:)`` compares them.
   public func hash(into hasher: inout Hasher) {
     var pairs = 0
     for entry in entries {
@@ -125,6 +146,9 @@ extension CBORValue {
 }
 
 extension CBORMap: ExpressibleByDictionaryLiteral {
+  /// A map whose entries keep the order they are written in. Traps on a
+  /// duplicate key or a key that holds a `.raw` item, as a mistake in the
+  /// source.
   public init(dictionaryLiteral elements: (CBORValue, CBORValue)...) {
     self.init(literal: elements)
   }
