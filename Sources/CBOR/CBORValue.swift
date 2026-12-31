@@ -324,12 +324,16 @@ public struct CBORRawItem: Hashable, Sendable {
     _ bytes: some ContiguousBytes,
     options: CBORDecodingOptions = CBORDecodingOptions()
   ) throws(CBORError) {
-    self.bytes = try withBytes(of: bytes) { (buffer) throws(CBORError) in
+    // Check the copy, not the caller's buffer: memory another writer can change
+    // (a mapped file, shared memory) could otherwise differ between the check
+    // and the copy.
+    let copy = bytes.withUnsafeBytes { Data($0) }
+    try withBytes(of: copy) { (buffer) throws(CBORError) in
       var decoder = CBORValueDecoder(data: buffer, options: options)
       try decoder.skip()
       guard decoder.offset == buffer.count else { throw .trailingBytes }
-      return Data(buffer)
     }
+    self.bytes = copy
   }
 }
 
