@@ -85,6 +85,31 @@ import Testing
     #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
   }
 
+  @Test func aLargeMapKeepsToTheSameKeyRules() throws {
+    var map = CBORMap()
+    for index in 0..<20 { try map.append(CBORValue(index), .text("v\(index)")) }
+    try map.append(.float(1.5), 1)
+    try map.append("é", 2)
+
+    #expect(map[CBORValue(13)] == "v13")
+    #expect(map[.double(1.5)] == 1)
+    #expect(map[.text("\u{65}\u{301}")] == nil)
+    #expect(map[.text("é")] == 2)
+    #expect(map[CBORValue(20)] == nil)
+    #expect(throws: CBORError.self) { try map.append(CBORValue(13), 0) }
+    #expect(throws: CBORError.self) { try map.append(.double(1.5), 0) }
+    #expect(map.count == 22)
+  }
+
+  @Test func aDuplicateKeyInALargeDecodedMapIsRejected() throws {
+    let distinct = Data([0xAC]) + Data((0..<12).flatMap { [UInt8($0), 0x00] })
+    _ = try CBORValue(decoding: distinct)
+    let repeated = Data([0xAD]) + Data((0..<12).flatMap { [UInt8($0), 0x00] }) + Data([0x03, 0x01])
+    #expect(throws: CBORError.self) { try CBORValue(decoding: repeated) }
+    let floats = Data([0xAD]) + Data((0..<11).flatMap { [UInt8($0), 0x00] }) + hex("f93e00 00 fb3ff8000000000000 01".filter { $0 != " " })
+    #expect(throws: CBORError.self) { try CBORValue(decoding: floats) }
+  }
+
   @Test func indefiniteStringsDecodeLikeDefiniteOnes() throws {
     #expect(try CBORValue(decoding: hex("5fff")) == .bytes(Data()))
     #expect(try CBORValue(decoding: hex("5f4040ff")) == .bytes(Data()))

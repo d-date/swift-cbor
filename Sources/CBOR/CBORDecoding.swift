@@ -147,8 +147,8 @@ private struct CBORValueDecoder {
   }
 
   private mutating func array(_ info: UInt8) throws(CBORError) -> [CBORValue] {
-    var elements: [CBORValue] = []
     guard let count = try length(info) else {
+      var elements: [CBORValue] = []
       while let element = try decodeOrBreak() {
         elements.append(element)
       }
@@ -158,6 +158,8 @@ private struct CBORValueDecoder {
     // left can never be met. Checking first keeps the loop from running
     // towards an attacker-chosen count.
     guard count <= data.count - offset else { throw .insufficientData }
+    var elements: [CBORValue] = []
+    elements.reserveCapacity(count)
     for _ in 0..<count {
       elements.append(try decode())
     }
@@ -165,18 +167,19 @@ private struct CBORValueDecoder {
   }
 
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
-    var map = CBORMap()
     guard let count = try length(info) else {
+      var map = CBORMap()
       while let key = try decodeOrBreak() {
-        try map.append(key, try decode())
+        try map.appendUnchecked(key, try decode())
       }
       return map
     }
     // An entry is a key and a value, at least two bytes.
     guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+    var map = CBORMap(minimumCapacity: count)
     for _ in 0..<count {
       let key = try decode()
-      try map.append(key, try decode())
+      try map.appendUnchecked(key, try decode())
     }
     return map
   }
