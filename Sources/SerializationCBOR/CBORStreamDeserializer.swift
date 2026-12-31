@@ -399,16 +399,17 @@
     /// The key of a struct field, as it lies in the input or, for an indefinite-length key, joined.
     public struct FieldDeserializer: CommonFieldDeserializer {
       let bytes: UnsafeRawBufferPointer
+      let ascii: Bool
       let joined: String?
 
       public func deserialize<T: DeserializationField>(_: T.Type) throws(DeserializationError) -> T {
         if let joined { return try T.field(for: joined) }
-        return try T.field(for: UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: false))
+        return try T.field(for: UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: ascii))
       }
 
       public func matches(_ field: some DeserializationField) -> Bool {
         if let joined { return field.matches(joined) }
-        return field.matches(UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: false))
+        return field.matches(UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: ascii))
       }
     }
 
@@ -419,7 +420,7 @@
       public typealias ValueDeserializer = CBORStreamDeserializer
 
       enum Key {
-        case text(offset: Int, count: Int)
+        case text(offset: Int, count: Int, ascii: Bool)
         case other(CBORValue)
       }
 
@@ -471,11 +472,11 @@
           reader.pointee.decoder.offset += 1
           let count = try reader.pointee.decoder.length(byte & 0x1F)!
           let text = try reader.pointee.decoder.take(count)
-          try reader.pointee.decoder.validateText(text)
+          let ascii = try reader.pointee.decoder.validateText(text)
           let offset = reader.pointee.decoder.offset - count
           try checkDuplicate(text: text)
           remember(offset: offset, count: count)
-          return .text(offset: offset, count: count)
+          return .text(offset: offset, count: count, ascii: ascii)
         }
         let key = try reader.pointee.decoder.decode()
         if case .text(let text) = key {
@@ -562,13 +563,13 @@
       public mutating func nextField() throws(DeserializationError) -> FieldDeserializer? {
         guard let key = try nextKeyOrNil() else { return nil }
         switch key {
-        case .text(let offset, let count):
+        case .text(let offset, let count, let ascii):
           reader.pointee.setTopFrame(.key(offset: offset, count: count))
           let bytes = UnsafeRawBufferPointer(rebasing: reader.pointee.decoder.data[offset..<offset + count])
-          return FieldDeserializer(bytes: bytes, joined: nil)
+          return FieldDeserializer(bytes: bytes, ascii: ascii, joined: nil)
         case .other(.text(let text)):
           reader.pointee.setTopFrame(.other)
-          return FieldDeserializer(bytes: UnsafeRawBufferPointer(start: nil, count: 0), joined: text)
+          return FieldDeserializer(bytes: UnsafeRawBufferPointer(start: nil, count: 0), ascii: false, joined: text)
         case .other(let key):
           throw notText(key)
         }
@@ -577,7 +578,7 @@
       public mutating func nextKey() throws(DeserializationError) -> String? {
         guard let key = try nextKeyOrNil() else { return nil }
         switch key {
-        case .text(let offset, let count):
+        case .text(let offset, let count, _):
           reader.pointee.setTopFrame(.key(offset: offset, count: count))
           return String(decoding: UnsafeRawBufferPointer(rebasing: reader.pointee.decoder.data[offset..<offset + count]), as: UTF8.self)
         case .other(.text(let text)):
@@ -592,7 +593,7 @@
       public mutating func nextKeyDeserializer() throws(DeserializationError) -> CBORStreamDeserializer? {
         guard let key = try nextKeyOrNil() else { return nil }
         switch key {
-        case .text(let offset, let count): reader.pointee.setTopFrame(.key(offset: offset, count: count))
+        case .text(let offset, let count, _): reader.pointee.setTopFrame(.key(offset: offset, count: count))
         case .other(.unsigned(let n)): reader.pointee.setTopFrame(Int(exactly: n).map { .integerKey($0) } ?? .other)
         case .other: reader.pointee.setTopFrame(.other)
         }
@@ -623,15 +624,16 @@
         guard byte >> 5 == 3, byte & 0x1F != 31 else { return nil }
         peek.offset += 1
         let text: UnsafeRawBufferPointer
+        let ascii: Bool
         do throws(CBORError) {
           guard let count = try peek.length(byte & 0x1F) else { return nil }
           text = try peek.take(count)
-          try peek.validateText(text)
+          ascii = try peek.validateText(text)
         } catch {
           throw DeserializationError(error)
         }
-        guard matchingClosure(UTF8Span(unchecked: Span(_unsafeBytes: text), isKnownASCII: false)) else { return nil }
-        guard let key = try nextKeyOrNil(), case .text(let offset, let count) = key else { return nil }
+        guard matchingClosure(UTF8Span(unchecked: Span(_unsafeBytes: text), isKnownASCII: ascii)) else { return nil }
+        guard let key = try nextKeyOrNil(), case .text(let offset, let count, _) = key else { return nil }
         reader.pointee.setTopFrame(.key(offset: offset, count: count))
         reader.pointee.outstanding = true
         return CBORStreamDeserializer(reader: reader)
