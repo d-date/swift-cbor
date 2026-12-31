@@ -44,6 +44,11 @@ extension CBORValue {
   /// `Data` of `size` bytes that `fill` writes completely. Past a page the
   /// bytes are not zeroed first, which `Data(count:)` would do.
   private static func makeData(size: Int, fill: (UnsafeMutablePointer<UInt8>) -> Void) -> Data {
+    guard size > 0 else {
+      var scratch: UInt8 = 0
+      fill(&scratch)
+      return Data()
+    }
     guard size >= 4096 else {
       var output = Data(count: size)
       output.withUnsafeMutableBytes { fill($0.baseAddress!.assumingMemoryBound(to: UInt8.self)) }

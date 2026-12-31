@@ -272,6 +272,11 @@ import Testing
     #expect(throws: CBORError.self) { try CBORValue.raw(hex("ff")).deterministicEncoding() }
   }
 
+  @Test func anEmptyRawItemWritesNothingAndIsNotDeterministic() throws {
+    #expect(CBORValue.raw(Data()).encoded.isEmpty)
+    #expect(throws: CBORError.self) { try CBORValue.raw(Data()).deterministicEncoding() }
+  }
+
   // MARK: Round trips
 
   @Test func generatedItemsRoundTrip() throws {
