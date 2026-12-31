@@ -37,7 +37,9 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
   /// so `1.0` written in two widths is one key.
   case duplicateMapKey
 
-  /// The input nests deeper than ``CBORDecodingOptions/maxDepth``.
+  /// The input nests deeper than ``CBORDecodingOptions/maxDepth``, or
+  /// ``CBORValue/deterministicEncoding()`` reads back a `.raw` item that nests
+  /// deeper than ``CBORDecodingOptions/defaultMaxDepth``.
   case nestingTooDeep
 
   /// The input holds an indefinite-length string, array or map and
