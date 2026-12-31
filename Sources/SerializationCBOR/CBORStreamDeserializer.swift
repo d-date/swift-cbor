@@ -443,10 +443,18 @@
 
   extension CBORStreamDeserializer {
     /// The key of a struct field, as it lies in the input or, for an indefinite-length key, joined.
-    public struct FieldDeserializer: CommonFieldDeserializer {
+    /// It points into the input, so it is non-escapable like the deserializer it came from.
+    public struct FieldDeserializer: CommonFieldDeserializer, ~Escapable {
       let bytes: UnsafeRawBufferPointer
       let ascii: Bool
       let joined: String?
+
+      @_lifetime(immortal)
+      init(bytes: UnsafeRawBufferPointer, ascii: Bool, joined: String?) {
+        self.bytes = bytes
+        self.ascii = ascii
+        self.joined = joined
+      }
 
       public func deserialize<T: DeserializationField>(_: T.Type) throws(DeserializationError) -> T {
         if let joined { return try T.field(for: joined) }
@@ -614,6 +622,7 @@
         return .typeMismatch(expected: "text key", found: kind, at: reader.pointee.path)
       }
 
+      @_lifetime(immortal)
       public mutating func nextField() throws(DeserializationError) -> FieldDeserializer? {
         guard let key = try nextKeyOrNil() else { return nil }
         switch key {
