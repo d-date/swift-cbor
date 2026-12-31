@@ -1,7 +1,18 @@
-import Foundation
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
 
 /// One CBOR data item (RFC 8949), as decoded or as built for encoding.
-public indirect enum CBORValue: Hashable, Sendable {
+///
+/// Equality and hashing follow the encoded data model, so that a value is a
+/// usable map key: `.float` and `.double` compare by bit pattern, which makes a
+/// NaN equal to itself (and `+0.0` a different value from `-0.0`), and `.text`
+/// compares by UTF-8 bytes rather than Swift's canonical equivalence, which
+/// would hold two different keys equal. `.float(1)`, `.double(1)` and
+/// `.unsigned(1)` are three different values.
+public indirect enum CBORValue: Sendable {
   /// Major type 0.
   case unsigned(UInt64)
   /// Major type 1: the integer `-1 - n`.
@@ -12,7 +23,7 @@ public indirect enum CBORValue: Hashable, Sendable {
   case map(CBORMap)
   case tagged(UInt64, CBORValue)
   /// A simple value other than `false`, `true`, `null` and `undefined`. The
-  /// decoder yields 32...255 only, and 24...31 cannot be encoded.
+  /// decoder yields 0...19 and 32...255, and 24...31 cannot be encoded.
   case simple(UInt8)
   case bool(Bool)
   case null
@@ -115,5 +126,75 @@ extension CBORValue: ExpressibleByDictionaryLiteral {
   /// Entries keep the order they are written in.
   public init(dictionaryLiteral elements: (CBORValue, CBORValue)...) {
     self = .map(CBORMap(literal: elements))
+  }
+}
+
+extension CBORValue: Hashable {
+  public static func == (lhs: CBORValue, rhs: CBORValue) -> Bool {
+    switch (lhs, rhs) {
+    case (.unsigned(let a), .unsigned(let b)): a == b
+    case (.negative(let a), .negative(let b)): a == b
+    case (.bytes(let a), .bytes(let b)): a == b
+    case (.text(let a), .text(let b)): a.utf8.elementsEqual(b.utf8)
+    case (.array(let a), .array(let b)): a == b
+    case (.map(let a), .map(let b)): a == b
+    case (.tagged(let tagA, let a), .tagged(let tagB, let b)): tagA == tagB && a == b
+    case (.simple(let a), .simple(let b)): a == b
+    case (.bool(let a), .bool(let b)): a == b
+    case (.null, .null), (.undefined, .undefined): true
+    case (.float(let a), .float(let b)): a.bitPattern == b.bitPattern
+    case (.double(let a), .double(let b)): a.bitPattern == b.bitPattern
+    case (.raw(let a), .raw(let b)): a == b
+    default: false
+    }
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    switch self {
+    case .unsigned(let value):
+      hasher.combine(0 as UInt8)
+      hasher.combine(value)
+    case .negative(let value):
+      hasher.combine(1 as UInt8)
+      hasher.combine(value)
+    case .bytes(let value):
+      hasher.combine(2 as UInt8)
+      hasher.combine(value)
+    case .text(let value):
+      hasher.combine(3 as UInt8)
+      hasher.combine(value.utf8.count)
+      for byte in value.utf8 {
+        hasher.combine(byte)
+      }
+    case .array(let value):
+      hasher.combine(4 as UInt8)
+      hasher.combine(value)
+    case .map(let value):
+      hasher.combine(5 as UInt8)
+      hasher.combine(value)
+    case .tagged(let tag, let value):
+      hasher.combine(6 as UInt8)
+      hasher.combine(tag)
+      hasher.combine(value)
+    case .simple(let value):
+      hasher.combine(7 as UInt8)
+      hasher.combine(value)
+    case .bool(let value):
+      hasher.combine(8 as UInt8)
+      hasher.combine(value)
+    case .null:
+      hasher.combine(9 as UInt8)
+    case .undefined:
+      hasher.combine(10 as UInt8)
+    case .float(let value):
+      hasher.combine(11 as UInt8)
+      hasher.combine(value.bitPattern)
+    case .double(let value):
+      hasher.combine(12 as UInt8)
+      hasher.combine(value.bitPattern)
+    case .raw(let value):
+      hasher.combine(13 as UInt8)
+      hasher.combine(value)
+    }
   }
 }

@@ -1,12 +1,15 @@
-import Foundation
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
 
 /// A CBOR map: entries in wire order when decoded, in insertion order when
 /// built, and encoded in that order.
 ///
-/// Keys are unique (RFC 8949 §5.6) and are integers, byte strings, text
-/// strings, booleans or `null`. Floating-point keys are refused because Swift's
-/// `==` holds a NaN equal to nothing, so a repeated NaN would get past the
-/// duplicate check. ISO/IEC 18013-5 and COSE key nothing by the other kinds.
+/// Keys are unique (RFC 8949 §5.6) and may be any value except `.raw`, floats
+/// included: ``CBORValue`` compares them by bit pattern, so a repeated NaN is
+/// caught like any other repeated key.
 ///
 /// Not a `Collection`: an `Int` index would take `map[1]` away from the COSE
 /// label lookup it means. Equality compares the entries in order, as their
@@ -55,13 +58,8 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   private static func validate(_ key: CBORValue) throws(CBORError) {
-    switch key {
-    case .unsigned, .negative, .bytes, .text, .bool, .null:
-      return
-    case .float, .double:
-      throw .invalidFormat("Floating-point map keys are not accepted")
-    case .array, .map, .tagged, .simple, .undefined, .raw:
-      throw .invalidFormat("Map key must be an integer, a byte or text string, a boolean or null")
+    if case .raw = key {
+      throw .invalidFormat("A raw item cannot be a map key")
     }
   }
 
