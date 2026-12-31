@@ -272,8 +272,30 @@ private struct CBORValueDecoder {
     // the round trip only if they were valid. `String(data:encoding:)` is not
     // used: it may drop a leading byte order mark.
     let text = String(decoding: bytes, as: UTF8.self)
-    guard text.utf8.elementsEqual(bytes) else { throw .invalidUTF8String }
+    let utf8 = text.utf8
+    guard utf8.count == bytes.count,
+      utf8.withContiguousStorageIfAvailable({ Self.equal($0, bytes) }) ?? utf8.elementsEqual(bytes)
+    else { throw .invalidUTF8String }
     return text
+  }
+
+  private static func equal(_ a: UnsafeBufferPointer<UInt8>, _ b: UnsafeRawBufferPointer) -> Bool {
+    guard let left = UnsafeRawBufferPointer(a).baseAddress, let right = b.baseAddress else {
+      return a.count == b.count
+    }
+    var index = 0
+    while index + 8 <= b.count {
+      guard
+        left.loadUnaligned(fromByteOffset: index, as: UInt64.self)
+          == right.loadUnaligned(fromByteOffset: index, as: UInt64.self)
+      else { return false }
+      index += 8
+    }
+    while index < b.count {
+      guard a[index] == b[index] else { return false }
+      index += 1
+    }
+    return true
   }
 
   private mutating func simpleOrFloat(_ info: UInt8) throws(CBORError) -> CBORValue {
