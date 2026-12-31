@@ -136,7 +136,7 @@ extension CBORValue: Hashable {
     case (.unsigned(let a), .unsigned(let b)): a == b
     case (.negative(let a), .negative(let b)): a == b
     case (.bytes(let a), .bytes(let b)): a == b
-    case (.text(let a), .text(let b)): a.utf8.elementsEqual(b.utf8)
+    case (.text(let a), .text(let b)): Self.utf8Equal(a, b)
     case (.array(let a), .array(let b)): a == b
     case (.map(let a), .map(let b)): a == b
     case (.tagged(let tagA, let a), .tagged(let tagB, let b)): tagA == tagB && a == b
@@ -163,9 +163,8 @@ extension CBORValue: Hashable {
     case .text(let value):
       hasher.combine(3 as UInt8)
       hasher.combine(value.utf8.count)
-      for byte in value.utf8 {
-        hasher.combine(byte)
-      }
+      var value = value
+      value.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
     case .array(let value):
       hasher.combine(4 as UInt8)
       hasher.combine(value)
@@ -197,6 +196,18 @@ extension CBORValue: Hashable {
 }
 
 extension CBORValue {
+  /// Equality of the UTF-8 bytes, which is not `String`'s canonical equivalence.
+  fileprivate static func utf8Equal(_ a: String, _ b: String) -> Bool {
+    let x = a.utf8
+    let y = b.utf8
+    guard x.count == y.count else { return false }
+    return x.withContiguousStorageIfAvailable { left in
+      y.withContiguousStorageIfAvailable { right in
+        equalBytes(UnsafeRawBufferPointer(left), UnsafeRawBufferPointer(right))
+      }
+    }.flatMap { $0 } ?? x.elementsEqual(y)
+  }
+
   private enum Number: Hashable {
     case value(Double)
     /// The significand placed where binary64 keeps it.
@@ -236,4 +247,22 @@ extension CBORSimpleValue: ExpressibleByIntegerLiteral {
     }
     self = simple
   }
+}
+
+/// Whether two buffers of the same length hold the same bytes.
+func equalBytes(_ a: UnsafeRawBufferPointer, _ b: UnsafeRawBufferPointer) -> Bool {
+  guard let left = a.baseAddress, let right = b.baseAddress else { return a.count == b.count }
+  var index = 0
+  while index + 8 <= b.count {
+    guard
+      left.loadUnaligned(fromByteOffset: index, as: UInt64.self)
+        == right.loadUnaligned(fromByteOffset: index, as: UInt64.self)
+    else { return false }
+    index += 8
+  }
+  while index < b.count {
+    guard a[index] == b[index] else { return false }
+    index += 1
+  }
+  return true
 }
