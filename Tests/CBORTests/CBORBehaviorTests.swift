@@ -50,6 +50,17 @@ import Testing
     #expect(throws: CBORError.nestingTooDeep) { try CBORValue(decoding: Data(repeating: 0x81, count: 64) + hex("80")) }
   }
 
+  /// Every level counts 16,384 elements or entries, as many as the bytes after
+  /// it could hold, and the item inside the 64th level is too deep.
+  @Test func deepContainersCountingEveryByteLeftFailOnTheirDepth() {
+    let arrays = Data((0..<64).flatMap { _ in [0x99, 0x40, 0x00] as [UInt8] }) + Data(count: 16_384)
+    let maps = Data((0..<64).flatMap { _ in [0xB9, 0x40, 0x00, 0x00] as [UInt8] }) + Data(count: 32_768)
+    for data in [arrays, maps] {
+      #expect(throws: CBORError.nestingTooDeep) { try CBORValue(decoding: data) }
+      #expect(throws: CBORError.nestingTooDeep) { try CBORRawItem(data) }
+    }
+  }
+
   /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes
   /// and encodes a value at the default depth.
   @Test func theDefaultDepthFitsASmallStack() async throws {

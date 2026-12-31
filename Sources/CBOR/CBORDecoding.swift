@@ -173,11 +173,30 @@ package struct CBORValueDecoder {
   package var offset = 0
   /// The number of items open around the next one.
   package var depth = 0
+  /// What definite-length arrays and maps may still reserve before reading
+  /// their elements, in bytes of input: an element takes at least one byte and
+  /// a map entry two. It starts at the input's length, so input that decodes
+  /// never runs it out, and input that fails has reserved room for at most one
+  /// value per byte, however deep it nests.
+  private var reservationBudget: Int
 
   package init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
     self.data = data
     self.options = options
+    reservationBudget = data.count
   }
+
+  /// How many of `count` elements of at least `bytes` bytes each a container
+  /// reserves before it reads them, taken from the budget.
+  package mutating func reservation(for count: Int, bytesEach bytes: Int) -> Int {
+    let reserved = Swift.min(count, Self.reservationLimit, reservationBudget / bytes)
+    reservationBudget -= reserved * bytes
+    return reserved
+  }
+
+  /// A long array or map reserves this many and grows from there as it reads,
+  /// so input that fails inside one has not reserved for all it counts.
+  private static var reservationLimit: Int { 16_384 }
 
   package mutating func decode() throws(CBORError) -> CBORValue {
     guard let value = try decodeOrBreak() else {
@@ -306,16 +325,12 @@ package struct CBORValueDecoder {
     // towards an attacker-chosen count.
     guard count <= data.count - offset else { throw .truncated }
     var elements: [CBORValue] = []
-    elements.reserveCapacity(Swift.min(count, Self.reservationLimit))
+    elements.reserveCapacity(reservation(for: count, bytesEach: 1))
     for _ in 0..<count {
       elements.append(try decode())
     }
     return elements
   }
-
-  /// Every nesting level could otherwise reserve for all the bytes left, so
-  /// 64 levels over a few megabytes would ask for gigabytes up front.
-  private static var reservationLimit: Int { 16_384 }
 
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
     guard let count = try length(info) else {
@@ -327,7 +342,7 @@ package struct CBORValueDecoder {
     }
     // An entry is a key and a value, at least two bytes.
     guard count <= (data.count - offset) / 2 else { throw .truncated }
-    var map = CBORMap(minimumCapacity: Swift.min(count, Self.reservationLimit))
+    var map = CBORMap(minimumCapacity: reservation(for: count, bytesEach: 2))
     for _ in 0..<count {
       let key = try decode()
       try map.appendUnchecked(key, try decode())

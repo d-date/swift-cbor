@@ -512,13 +512,17 @@
         return hasher.finalize()
       }
 
+      /// Taken from the document's reservation budget as the map begins, so that nested maps share it.
+      let reservation: Int?
+
       init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {
         self.reader = reader
         self.remaining = remaining
         base = reader.pointee.seen.count
+        reservation = remaining >= 0 ? reader.pointee.decoder.reservation(for: remaining, bytesEach: 2) : nil
       }
 
-      public var capacityHint: Int? { remaining >= 0 ? Swift.min(remaining, 16_384) : nil }
+      public var capacityHint: Int? { reservation }
       public var structurePath: StructurePath { reader.pointee.path }
 
       private mutating func scanKey() throws(CBORError) -> Key? {
@@ -741,12 +745,16 @@
       var remaining: Int
       var index = 0
 
+      /// Taken from the document's reservation budget as the array begins, so that nested arrays share it.
+      let reservation: Int?
+
       init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {
         self.reader = reader
         self.remaining = remaining
+        reservation = remaining >= 0 ? reader.pointee.decoder.reservation(for: remaining, bytesEach: 1) : nil
       }
 
-      public var capacityHint: Int? { remaining >= 0 ? Swift.min(remaining, 16_384) : nil }
+      public var capacityHint: Int? { reservation }
       public var structurePath: StructurePath { reader.pointee.path }
 
       private mutating func advance() throws(CBORError) -> Bool {
