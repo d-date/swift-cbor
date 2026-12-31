@@ -81,8 +81,8 @@
   /// a dictionary may have keys of any type. An enum case is read as a one-entry map from its name to a
   /// map of its associated values. Tags and simple values are refused, except the bignum tags 2 and 3
   /// where a 128-bit integer is asked for.
-  public struct CBORDeserializer: CommonDeserializer, ~Escapable {
-    public typealias StructDeserializer = CBORDeserializer.DictionaryDeserializer
+  public struct CBORValueDeserializer: CommonDeserializer, ~Escapable {
+    public typealias StructDeserializer = CBORValueDeserializer.DictionaryDeserializer
 
     let value: CBORValue
     let state: CBORDeserializationState
@@ -265,7 +265,7 @@
     }
   }
 
-  extension CBORDeserializer {
+  extension CBORValueDeserializer {
     /// The key of a struct field.
     public struct FieldDeserializer: CommonFieldDeserializer {
       let key: String
@@ -281,9 +281,9 @@
 
     /// The entries of a map, read as the fields of a struct (text keys) or as a dictionary (any keys).
     public struct DictionaryDeserializer: CommonStructDeserializer, CommonDictionaryDeserializer {
-      public typealias FieldDeserializer = CBORDeserializer.FieldDeserializer
-      public typealias KeyDeserializer = CBORDeserializer
-      public typealias ValueDeserializer = CBORDeserializer
+      public typealias FieldDeserializer = CBORValueDeserializer.FieldDeserializer
+      public typealias KeyDeserializer = CBORValueDeserializer
+      public typealias ValueDeserializer = CBORValueDeserializer
 
       let entries: [CBORMap.Entry]
       let state: CBORDeserializationState
@@ -316,7 +316,7 @@
       }
 
       @_lifetime(&self)
-      public mutating func nextKeyDeserializer() throws(DeserializationError) -> CBORDeserializer? {
+      public mutating func nextKeyDeserializer() throws(DeserializationError) -> CBORValueDeserializer? {
         guard next < entries.count else { return nil }
         let key = entries[next].key
         switch key {
@@ -325,21 +325,21 @@
         default: state.setTopFrame(.other)
         }
         next += 1
-        return CBORDeserializer(value: key, state: state)
+        return CBORValueDeserializer(value: key, state: state)
       }
 
       @_lifetime(&self)
-      public mutating func nextValue() throws(DeserializationError) -> CBORDeserializer {
+      public mutating func nextValue() throws(DeserializationError) -> CBORValueDeserializer {
         precondition(next > 0, "nextValue() must follow nextField(), nextKey() or nextKeyDeserializer()")
-        return CBORDeserializer(value: entries[next - 1].value, state: state)
+        return CBORValueDeserializer(value: entries[next - 1].value, state: state)
       }
 
       @_lifetime(&self)
-      public mutating func expectField(required: Bool, matchingClosure: (UTF8Span) -> Bool) throws(DeserializationError) -> CBORDeserializer? {
+      public mutating func expectField(required: Bool, matchingClosure: (UTF8Span) -> Bool) throws(DeserializationError) -> CBORValueDeserializer? {
         guard next < entries.count, case .text(let key) = entries[next].key, matchingClosure(key.utf8Span) else { return nil }
         state.setTopFrame(.key(key))
         next += 1
-        return CBORDeserializer(value: entries[next - 1].value, state: state)
+        return CBORValueDeserializer(value: entries[next - 1].value, state: state)
       }
 
       public consuming func finish() throws(DeserializationError) {
@@ -348,7 +348,7 @@
     }
 
     public struct ArrayDeserializer: CommonArrayDeserializer {
-      public typealias ElementDeserializer = CBORDeserializer
+      public typealias ElementDeserializer = CBORValueDeserializer
 
       let elements: [CBORValue]
       let state: CBORDeserializationState
@@ -363,11 +363,11 @@
       public var structurePath: StructurePath { state.path }
 
       @_lifetime(&self)
-      public mutating func nextElement() throws(DeserializationError) -> CBORDeserializer? {
+      public mutating func nextElement() throws(DeserializationError) -> CBORValueDeserializer? {
         guard next < elements.count else { return nil }
         state.setTopFrame(.index(next))
         next += 1
-        return CBORDeserializer(value: elements[next - 1], state: state)
+        return CBORValueDeserializer(value: elements[next - 1], state: state)
       }
 
       public consuming func finish() throws(DeserializationError) {

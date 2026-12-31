@@ -138,7 +138,7 @@
   /// a struct or dictionary is a map. An enum case is a one-entry map from the case name to a map of
   /// its associated values, the way SerializationJSON writes it. A container whose size is not known
   /// in advance is written with an indefinite length (RFC 8949 §3.2).
-  public struct CBORSerializer: CommonSerializer, ~Copyable {
+  public struct CBORDirectSerializer: CommonSerializer, ~Copyable {
     public typealias StructSerializer = DictionarySerializer
 
     @usableFromInline let output: CBOROutput
@@ -261,7 +261,7 @@
     }
   }
 
-  extension CBORSerializer {
+  extension CBORDirectSerializer {
     private static func checkCount(_ written: Int, declared: Int, path: StructurePath) throws(SerializationError) {
       if declared >= 0 && written != declared {
         throw .custom("Declared \(declared) items but wrote \(written)", at: path)
@@ -270,8 +270,8 @@
 
     /// The entries of a struct, a dictionary, or the associated values of an enum case.
     public struct DictionarySerializer: CommonDictionarySerializer, CommonStructSerializer, ~Copyable {
-      public typealias KeySerializer = CBORSerializer
-      public typealias ValueSerializer = CBORSerializer
+      public typealias KeySerializer = CBORDirectSerializer
+      public typealias ValueSerializer = CBORDirectSerializer
 
       let output: CBOROutput
       let declared: Int
@@ -303,28 +303,28 @@
         }
       }
 
-      public mutating func keySerializer() throws(SerializationError) -> CBORSerializer {
+      public mutating func keySerializer() throws(SerializationError) -> CBORDirectSerializer {
         try beginEntry()
         output.setTopFrame(.key(start: -1, end: -1))
         awaitingValue = true
         pendingSlot = output.bytes.count
-        return CBORSerializer(output: output)
+        return CBORDirectSerializer(output: output)
       }
 
-      public mutating func valueSerializer() throws(SerializationError) -> CBORSerializer {
+      public mutating func valueSerializer() throws(SerializationError) -> CBORDirectSerializer {
         precondition(awaitingValue, "valueSerializer() must follow keySerializer()")
         awaitingValue = false
         settle()
         pendingSlot = output.bytes.count
-        return CBORSerializer(output: output)
+        return CBORDirectSerializer(output: output)
       }
 
-      public mutating func valueSerializer(forKey key: UTF8Span) throws(SerializationError) -> CBORSerializer {
+      public mutating func valueSerializer(forKey key: UTF8Span) throws(SerializationError) -> CBORDirectSerializer {
         try beginEntry()
         let start = output.writeText(key)
         output.setTopFrame(.key(start: start, end: output.bytes.count))
         pendingSlot = output.bytes.count
-        return CBORSerializer(output: output)
+        return CBORDirectSerializer(output: output)
       }
 
       public consuming func finish() throws(SerializationError) {
@@ -340,7 +340,7 @@
     }
 
     public struct ArraySerializer: CommonArraySerializer, ~Copyable {
-      public typealias ElementSerializer = CBORSerializer
+      public typealias ElementSerializer = CBORDirectSerializer
 
       let output: CBOROutput
       let declared: Int
@@ -354,7 +354,7 @@
 
       public var structurePath: StructurePath { output.path }
 
-      public mutating func elementSerializer() throws(SerializationError) -> CBORSerializer {
+      public mutating func elementSerializer() throws(SerializationError) -> CBORDirectSerializer {
         if pendingSlot >= 0 {
           output.fillEmptySlot(since: pendingSlot)
         }
@@ -364,7 +364,7 @@
         output.setTopFrame(.index(written))
         written += 1
         pendingSlot = output.bytes.count
-        return CBORSerializer(output: output)
+        return CBORDirectSerializer(output: output)
       }
 
       public consuming func finish() throws(SerializationError) {

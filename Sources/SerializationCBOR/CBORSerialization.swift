@@ -9,13 +9,13 @@
   #endif
 
   /// Writes values as CBOR, in the shape of `JSONSerializer`.
-  public struct CBOREncoder {
+  public struct CBORSerializer {
     public init() {}
 
     @inlinable
     public func serialize(_ value: borrowing some CommonSerializable & ~Copyable) throws(SerializationError) -> GrowableSerializationBytes {
       let output = CBOROutput()
-      try value.serialize(to: CBORSerializer(output: output))
+      try value.serialize(to: CBORDirectSerializer(output: output))
       return output.takeBytes()
     }
 
@@ -48,7 +48,7 @@
   }
 
   /// Reads CBOR into values, in the shape of `JSONDeserializer`.
-  public struct CBORDecoder {
+  public struct CBORDeserializer {
     public var options: CBORDecodingOptions
 
     public init(options: CBORDecodingOptions = CBORDecodingOptions()) {
@@ -62,7 +62,7 @@
       } catch {
         throw DeserializationError(error)
       }
-      return try CBORDeserializer(value: value, state: CBORDeserializationState()).deserialize(type)
+      return try CBORValueDeserializer(value: value, state: CBORDeserializationState()).deserialize(type)
     }
 
     public func deserialize<T: CommonDeserializable>(_ type: T.Type, from bytes: RawSpan) throws(DeserializationError) -> T {

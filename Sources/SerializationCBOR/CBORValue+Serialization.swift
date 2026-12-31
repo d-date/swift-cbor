@@ -9,8 +9,8 @@
   #endif
 
   /// Through a generic serializer, a `CBORValue` carries what the common data model has: tags, simple
-  /// values, `undefined` and raw items throw. `CBOREncoder.serialize(_:)` and
-  /// `CBORDecoder.deserialize(_:from:)` keep them.
+  /// values, `undefined` and raw items throw. `CBORSerializer.serialize(_:)` and
+  /// `CBORDeserializer.deserialize(_:from:)` keep them.
   extension CBORValue: CommonSerializable {
     public func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
       switch self {
