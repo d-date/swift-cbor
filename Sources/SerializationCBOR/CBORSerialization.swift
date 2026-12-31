@@ -70,6 +70,13 @@
       return withUnsafeMutablePointer(to: &reader) { pointer in
         Result { () throws(DeserializationError) in
           let value = try CBORStreamDeserializer(reader: pointer).deserialize(type)
+          if pointer.pointee.decoder.offset == 0 {
+            do throws(CBORError) {
+              try pointer.pointee.skip()
+            } catch {
+              throw DeserializationError(error, at: pointer.pointee.path)
+            }
+          }
           let offset = pointer.pointee.decoder.offset
           guard offset == buffer.count else {
             throw DeserializationError(

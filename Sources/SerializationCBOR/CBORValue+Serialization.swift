@@ -44,7 +44,7 @@
       case .double(let value):
         try serializer.serialize(value)
       case .tagged, .simple, .undefined, .raw:
-        throw .unsupportedType("CBOR tag, simple value, undefined or raw item")
+        throw .unsupportedType("CBOR tag, simple value, undefined or raw item", at: serializer.structurePath)
       }
     }
   }

@@ -333,6 +333,25 @@
       }
     }
 
+    @Test func theTopLevelItemIsCheckedEvenWhenNothingReadsIt() throws {
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Ignores.self, from: Data()) }
+      #expect(throws: DeserializationError.self) {
+        try Data().withUnsafeBytes { try CBORDeserializer().deserialize(Ignores.self, from: RawSpan(_unsafeBytes: $0)) }
+      }
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Ignores.self, from: Data([0x62, 0xC3, 0x28])) }
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Ignores.self, from: Data([0x01, 0x02])) }
+      _ = try CBORDeserializer().deserialize(Ignores.self, from: Data([0x82, 0x01, 0x02]))
+    }
+
+    @Test func aValueWithNoCounterpartNamesItsPath() {
+      do {
+        _ = try CBORSerializer().serialize(Wrapper(inner: .tagged(1, 0)))
+        Issue.record("expected a failure")
+      } catch {
+        #expect(error.structurePath?.description == "inner")
+      }
+    }
+
     @Test func bytesWrittenInPiecesKeepToTheirCount() throws {
       func write(_ declared: Int?, _ pieces: [[UInt8]]) throws -> [UInt8] {
         Array(try CBORSerializer().serializeToData(Pieces(declared: declared, pieces: pieces)))
@@ -462,6 +481,13 @@
       try map.keySerializer().serialize("a")
       try Refuse().serialize(to: map.valueSerializer())
       try map.finish()
+    }
+  }
+
+  /// Reads nothing from the deserializer.
+  struct Ignores: CommonDeserializable {
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> Ignores {
+      Ignores()
     }
   }
 
