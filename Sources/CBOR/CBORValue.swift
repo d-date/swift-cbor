@@ -14,7 +14,7 @@
 /// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
 /// Equal values can differ on the wire; compare ``encoded`` to tell them
 /// apart.
-public indirect enum CBORValue: Sendable {
+public enum CBORValue: Sendable {
   /// Major type 0.
   case unsigned(UInt64)
   /// Major type 1: the integer `-1 - n`.
@@ -23,7 +23,7 @@ public indirect enum CBORValue: Sendable {
   case text(String)
   case array([CBORValue])
   case map(CBORMap)
-  case tagged(UInt64, CBORValue)
+  indirect case tagged(UInt64, CBORValue)
   case simple(CBORSimpleValue)
   case bool(Bool)
   case null
