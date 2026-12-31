@@ -32,6 +32,21 @@ jobs:
       - name: Test with the Serialization trait
         run: swift test --traits Serialization
 
+  macos:
+    timeout-minutes: 30
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          swift --version
+          swift test
+      - name: Build for iOS, tvOS, watchOS and visionOS
+        run: |
+          for platform in iOS tvOS watchOS visionOS; do
+            xcodebuild build -quiet -scheme CBOR -destination "generic/platform=$platform"
+          done
+
   wasi:
     timeout-minutes: 30
     runs-on: ubuntu-24.04
