@@ -240,7 +240,7 @@ private struct CBORValueDecoder {
   private mutating func simpleOrFloat(_ info: UInt8) throws(CBORError) -> CBORValue {
     switch info {
     case 0...19:
-      return .simple(info)
+      return .simple(CBORSimpleValue(rawValue: info)!)
     case 20:
       return .bool(false)
     case 21:
@@ -258,7 +258,7 @@ private struct CBORValueDecoder {
         throw .invalidFormat("Simple value \(value) must use the one-byte form")
       }
       offset += 1
-      return .simple(value)
+      return .simple(CBORSimpleValue(rawValue: value)!)
     case 25:
       return .float(Self.float(halfBits: UInt16(try readBigEndian(byteCount: 2))))
     case 26:

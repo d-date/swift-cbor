@@ -7,13 +7,12 @@
 /// A CBOR map: entries in wire order when decoded, in insertion order when
 /// built, and encoded in that order.
 ///
-/// Keys are unique (RFC 8949 §5.6) and may be any value except `.raw`, floats
-/// included: ``CBORValue`` compares them by bit pattern, so a repeated NaN is
-/// caught like any other repeated key.
+/// Keys are unique under ``CBORValue``'s equality (RFC 8949 §5.6.1) and may be
+/// any value that holds no `.raw` item, whose bytes the map cannot compare.
 ///
 /// Not a `Collection`: an `Int` index would take `map[1]` away from the COSE
-/// label lookup it means. Equality compares the entries in order, as their
-/// encodings do; the same entries in another order are a different map.
+/// label lookup it means. Equality ignores the order, as §5.6.1 does; the
+/// encoding keeps it, so compare ``entries`` to tell two orders apart.
 public struct CBORMap: Hashable, Sendable, Sequence {
   public struct Entry: Hashable, Sendable {
     public let key: CBORValue
@@ -58,8 +57,8 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   private static func validate(_ key: CBORValue) throws(CBORError) {
-    if case .raw = key {
-      throw .invalidFormat("A raw item cannot be a map key")
+    guard !key.holdsRaw else {
+      throw .invalidFormat("A map key cannot hold a raw item")
     }
   }
 
@@ -68,11 +67,30 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   public static func == (lhs: CBORMap, rhs: CBORMap) -> Bool {
-    lhs.entries == rhs.entries
+    lhs.count == rhs.count && lhs.entries.allSatisfy { rhs[$0.key] == $0.value }
   }
 
   public func hash(into hasher: inout Hasher) {
-    hasher.combine(entries)
+    var pairs = 0
+    for entry in entries {
+      var pairHasher = Hasher()
+      pairHasher.combine(entry)
+      pairs ^= pairHasher.finalize()
+    }
+    hasher.combine(count)
+    hasher.combine(pairs)
+  }
+}
+
+extension CBORValue {
+  fileprivate var holdsRaw: Bool {
+    switch self {
+    case .raw: true
+    case .array(let elements): elements.contains { $0.holdsRaw }
+    case .map(let map): map.contains { $0.key.holdsRaw || $0.value.holdsRaw }
+    case .tagged(_, let content): content.holdsRaw
+    default: false
+    }
   }
 }
 

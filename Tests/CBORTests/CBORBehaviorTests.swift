@@ -76,7 +76,11 @@ import Testing
     #expect(value.encoded == hex("63efbbbf"))
   }
 
-  @Test(arguments: ["a2 01 01 01 02", "bf 01 01 01 02 ff", "a2 61 61 00 61 61 01", "a2 f9 7e00 01 f9 7e00 02", "a2 80 00 80 01"])
+  @Test(arguments: [
+    "a2 01 01 01 02", "bf 01 01 01 02 ff", "a2 61 61 00 61 61 01", "a2 f9 7e00 01 f9 7e00 02", "a2 80 00 80 01",
+    "a2 a2 01 02 03 04 00 a2 03 04 01 02 05", "a2 f9 3c00 01 fb 3ff0000000000000 02", "a2 f9 0000 01 f9 8000 02",
+    "a2 f9 7e00 01 fa 7fc00000 02", "a2 f9 7e00 01 f9 fe00 02",
+  ])
   func aDuplicateKeyIsRejected(item: String) {
     #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
   }
@@ -89,26 +93,69 @@ import Testing
   }
 
   @Test func halfPrecisionNaNKeepsItsPayload() throws {
-    #expect(try CBORValue(decoding: hex("f97e01")) == .float(Float(bitPattern: 0x7FC0_2000)))
-    #expect(try CBORValue(decoding: hex("f9fe00")) == .float(Float(bitPattern: 0xFFC0_0000)))
+    for (half, single) in [("f97e01", 0x7FC0_2000 as UInt32), ("f9fe00", 0xFFC0_0000)] {
+      guard case .float(let value) = try CBORValue(decoding: hex(half)) else {
+        Issue.record("\(half) did not decode to a float")
+        continue
+      }
+      #expect(value.bitPattern == single)
+    }
   }
 
   // MARK: Keys and equality
 
   @Test func aNaNKeyIsFoundAgain() throws {
-    let map: CBORMap = [.float(.nan): 1, .double(.nan): 2]
+    let map: CBORMap = [.float(.nan): 1]
     #expect(map[.float(.nan)] == 1)
-    #expect(map[.double(.nan)] == 2)
-    #expect(CBORValue.float(.nan) == .float(.nan))
-    #expect(CBORValue.float(.nan).hashValue == CBORValue.float(.nan).hashValue)
+    #expect(map[.double(.nan)] == 1)
     #expect(Set([CBORValue.double(.nan), .double(.nan)]).count == 1)
   }
 
-  @Test func zeroAndNegativeZeroAreDifferentValues() {
-    #expect(CBORValue.float(0) != .float(-0.0))
-    #expect(CBORValue.double(0) != .double(-0.0))
-    #expect(CBORValue.float(1) != .double(1))
+  /// §5.6.1: one number is one value in any width, and `-0.0` is `0.0`.
+  @Test func floatsCompareByNumber() {
+    let equal: [(CBORValue, CBORValue)] = [(.float(1), .double(1)), (.double(0), .double(-0.0)), (.float(-0.0), .double(0))]
+    for (a, b) in equal {
+      #expect(a == b)
+      #expect(a.hashValue == b.hashValue)
+    }
+    #expect(CBORValue.float(1.1) != .double(1.1))
     #expect(CBORValue.float(1) != .unsigned(1))
+  }
+
+  /// §5.6.1: NaNs are equal when their significands are, the sign aside.
+  @Test func aNaNIsKnownByItsSignificand() {
+    let quiet = CBORValue.float(Float(bitPattern: 0x7FC0_0000))
+    for same in [CBORValue.double(Double(bitPattern: 0x7FF8_0000_0000_0000)), .float(Float(bitPattern: 0xFFC0_0000))] {
+      #expect(quiet == same)
+      #expect(quiet.hashValue == same.hashValue)
+    }
+    #expect(quiet != .float(Float(bitPattern: 0x7FC0_0001)))
+    #expect(CBORValue.float(Float(bitPattern: 0x7F80_0001)) == .double(Double(bitPattern: 0x7FF0_0000_2000_0000)))
+  }
+
+  @Test func mapsCompareAsSetsOfPairs() {
+    let map: CBORMap = [1: 2, 3: 4]
+    let reordered: CBORMap = [3: 4, 1: 2]
+    #expect(map == reordered)
+    #expect(map.hashValue == reordered.hashValue)
+    #expect(CBORValue.map(map).encoded != CBORValue.map(reordered).encoded)
+    #expect(map != [1: 2, 3: 5])
+    #expect(map != [1: 2])
+    #expect(map != [1: 2, 3: 4, 5: 6])
+  }
+
+  @Test(arguments: [CBORValue.array([.raw(Data([0x01]))]), .tagged(1, .raw(Data([0x01]))), .map([1: .raw(Data([0x01]))])])
+  func aKeyHoldingARawItemIsRefused(key: CBORValue) {
+    var map = CBORMap()
+    #expect(throws: CBORError.self) { try map.append(key, 1) }
+  }
+
+  @Test func onlySimpleValuesWithoutACaseOfTheirOwnExist() {
+    for value in 20...31 {
+      #expect(CBORSimpleValue(rawValue: UInt8(value)) == nil)
+    }
+    #expect(CBORSimpleValue(rawValue: 19)?.rawValue == 19)
+    #expect(CBORSimpleValue(rawValue: 32)?.rawValue == 32)
   }
 
   /// "é" written in one scalar and in two are different strings in CBOR.
@@ -171,9 +218,7 @@ import Testing
   @Test func floatKeysOfOneValueCollide() throws {
     var map = CBORMap()
     try map.append(.float(1), "a")
-    try map.append(.double(1), "b")
-    #expect(throws: CBORError.self) { try CBORValue.map(map).deterministicEncoding() }
-    #expect(CBORValue.map(map).encoded == hex("a2fa3f8000006161fb3ff00000000000006162"))
+    #expect(throws: CBORError.self) { try map.append(.double(1), "b") }
   }
 
   @Test func rawItemsMustAlreadyBeDeterministic() throws {

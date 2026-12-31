@@ -6,12 +6,14 @@
 
 /// One CBOR data item (RFC 8949), as decoded or as built for encoding.
 ///
-/// Equality and hashing follow the encoded data model, so that a value is a
-/// usable map key: `.float` and `.double` compare by bit pattern, which makes a
-/// NaN equal to itself (and `+0.0` a different value from `-0.0`), and `.text`
-/// compares by UTF-8 bytes rather than Swift's canonical equivalence, which
-/// would hold two different keys equal. `.float(1)`, `.double(1)` and
-/// `.unsigned(1)` are three different values.
+/// Equality and hashing are those of the generic data model (§5.6.1), so a
+/// map holds no two keys the RFC calls duplicates: `.float` and `.double`
+/// compare by number, so `.float(1) == .double(1)` and `0.0 == -0.0`, and a
+/// NaN equals any NaN with the same significand; maps compare as sets of
+/// pairs; `.text` compares by UTF-8 bytes rather than Swift's canonical
+/// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
+/// Equal values can differ on the wire; compare ``encoded`` to tell them
+/// apart.
 public indirect enum CBORValue: Sendable {
   /// Major type 0.
   case unsigned(UInt64)
@@ -22,9 +24,7 @@ public indirect enum CBORValue: Sendable {
   case array([CBORValue])
   case map(CBORMap)
   case tagged(UInt64, CBORValue)
-  /// A simple value other than `false`, `true`, `null` and `undefined`. The
-  /// decoder yields 0...19 and 32...255, and 24...31 cannot be encoded.
-  case simple(UInt8)
+  case simple(CBORSimpleValue)
   case bool(Bool)
   case null
   case undefined
@@ -38,6 +38,7 @@ public indirect enum CBORValue: Sendable {
 extension CBORValue {
   /// The integer as major type 0 or 1, whichever CBOR uses for it, so that the
   /// same number is always the same value whatever Swift type it came from.
+  /// Traps outside `-2^64...UInt64.max`, as `UInt64(_:)` does outside its range.
   public init(_ value: some BinaryInteger) {
     self = value < 0 ? .negative(UInt64(value.magnitude - 1)) : .unsigned(UInt64(value))
   }
@@ -142,8 +143,7 @@ extension CBORValue: Hashable {
     case (.simple(let a), .simple(let b)): a == b
     case (.bool(let a), .bool(let b)): a == b
     case (.null, .null), (.undefined, .undefined): true
-    case (.float(let a), .float(let b)): a.bitPattern == b.bitPattern
-    case (.double(let a), .double(let b)): a.bitPattern == b.bitPattern
+    case (.float, .float), (.float, .double), (.double, .float), (.double, .double): lhs.number == rhs.number
     case (.raw(let a), .raw(let b)): a == b
     default: false
     }
@@ -186,15 +186,54 @@ extension CBORValue: Hashable {
       hasher.combine(9 as UInt8)
     case .undefined:
       hasher.combine(10 as UInt8)
-    case .float(let value):
+    case .float, .double:
       hasher.combine(11 as UInt8)
-      hasher.combine(value.bitPattern)
-    case .double(let value):
-      hasher.combine(12 as UInt8)
-      hasher.combine(value.bitPattern)
+      hasher.combine(number)
     case .raw(let value):
       hasher.combine(13 as UInt8)
       hasher.combine(value)
     }
+  }
+}
+
+extension CBORValue {
+  private enum Number: Hashable {
+    case value(Double)
+    /// The significand placed where binary64 keeps it.
+    case nan(UInt64)
+  }
+
+  /// A float as §5.6.1 compares it. `Double`'s own equality and hashing already
+  /// take `-0.0` for `0.0`; a NaN is read from its bits, since converting a
+  /// signalling one would quiet it.
+  private var number: Number? {
+    switch self {
+    case .float(let value) where value.isNaN: .nan(UInt64(value.bitPattern & 0x7F_FFFF) << 29)
+    case .float(let value): .value(Double(value))
+    case .double(let value) where value.isNaN: .nan(value.bitPattern & 0xF_FFFF_FFFF_FFFF)
+    case .double(let value): .value(value)
+    default: nil
+    }
+  }
+}
+
+/// A simple value (major type 7) that has no case of its own in
+/// ``CBORValue``: 0...19 and 32...255. 20...23 are `.bool`, `.null` and
+/// `.undefined`, and 24...31 cannot be encoded (RFC 8949 §3.3).
+public struct CBORSimpleValue: RawRepresentable, Hashable, Sendable {
+  public let rawValue: UInt8
+
+  public init?(rawValue: UInt8) {
+    guard !(20...31).contains(rawValue) else { return nil }
+    self.rawValue = rawValue
+  }
+}
+
+extension CBORSimpleValue: ExpressibleByIntegerLiteral {
+  public init(integerLiteral value: UInt8) {
+    guard let simple = Self(rawValue: value) else {
+      preconditionFailure("\(value) is not a simple value of its own")
+    }
+    self = simple
   }
 }

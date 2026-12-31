@@ -10,7 +10,7 @@ public func fuzzCBOR(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
   guard let value = try? CBORValue(decoding: bytes) else { return 0 }
 
   let encoded = value.encoded
-  guard (try? CBORValue(decoding: encoded)) == value else {
+  guard let decoded = try? CBORValue(decoding: encoded), decoded == value, decoded.encoded == encoded else {
     preconditionFailure("Re-encoding \(bytes as NSData) did not decode to the same value")
   }
 

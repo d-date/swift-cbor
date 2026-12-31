@@ -20,9 +20,7 @@ extension CBORValue {
   /// that keeps the value, and the keys of every map sorted by the bytewise
   /// lexicographic order of their own deterministic encodings.
   ///
-  /// Throws if two keys of one map have the same deterministic encoding (for
-  /// example `.float(1)` and `.double(1)`), or if a `.raw` item is not itself
-  /// in this form.
+  /// Throws if a `.raw` item is not itself in this form.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var output = Data()
     try write(to: &output, deterministic: true)
@@ -59,9 +57,6 @@ extension CBORValue {
           pairs.append((key, encoded))
         }
         pairs.sort { $0.key.lexicographicallyPrecedes($1.key) }
-        for index in pairs.indices.dropFirst() where pairs[index - 1].key == pairs[index].key {
-          throw .invalidFormat("Two map keys have the same deterministic encoding")
-        }
         for pair in pairs {
           output.append(pair.entry)
         }
@@ -75,10 +70,7 @@ extension CBORValue {
       Self.writeHead(majorType: 6, argument: tag, to: &output)
       try value.write(to: &output, deterministic: deterministic)
     case .simple(let value):
-      // §3.3: 24...31 have no encoding. 20...23 are false, true, null and
-      // undefined, which the one-byte form spells correctly anyway.
-      precondition(!(24...31).contains(value), "Simple value \(value) cannot be encoded")
-      Self.writeHead(majorType: 7, argument: UInt64(value), to: &output)
+      Self.writeHead(majorType: 7, argument: UInt64(value.rawValue), to: &output)
     case .bool(let value):
       output.append(value ? 0xF5 : 0xF4)
     case .null:
