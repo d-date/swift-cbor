@@ -430,6 +430,17 @@
       /// The keys that are not definite-length text strings, with the text ones among them.
       var other: CBORMap?
       var keyStart = 0
+      /// Positions in `seen` (plus one) by hash of the key, once the map has more keys than a scan is quicker for.
+      var table: [Int32] = []
+
+      /// ponytail: a linear scan is quicker for few keys; this is the point where hashing wins.
+      private static var indexThreshold: Int { 16 }
+
+      private static func hash(_ bytes: UnsafeRawBufferPointer) -> Int {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        return Int(truncatingIfNeeded: hash ^ hash >> 32)
+      }
 
       init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {
         self.reader = reader
@@ -463,7 +474,7 @@
           try reader.pointee.decoder.validateText(text)
           let offset = reader.pointee.decoder.offset - count
           try checkDuplicate(text: text)
-          reader.pointee.seen.append(.init(offset: offset, count: count))
+          remember(offset: offset, count: count)
           return .text(offset: offset, count: count)
         }
         let key = try reader.pointee.decoder.decode()
@@ -480,17 +491,47 @@
         return .other(key)
       }
 
+      private func range(_ range: CBORReader.KeyRange) -> UnsafeRawBufferPointer {
+        UnsafeRawBufferPointer(rebasing: reader.pointee.decoder.data[range.offset..<range.offset + range.count])
+      }
+
       private func checkDuplicate(text: UnsafeRawBufferPointer) throws(CBORError) {
-        let data = reader.pointee.decoder.data
-        for index in base..<reader.pointee.seen.count {
-          let range = reader.pointee.seen[index]
-          if range.count == text.count, equalBytes(UnsafeRawBufferPointer(rebasing: data[range.offset..<range.offset + range.count]), text) {
-            throw .invalidFormat("Duplicate map key")
+        if table.isEmpty {
+          for index in base..<reader.pointee.seen.count {
+            let seen = reader.pointee.seen[index]
+            if seen.count == text.count, equalBytes(range(seen), text) { throw .invalidFormat("Duplicate map key") }
+          }
+        } else {
+          let mask = table.count - 1
+          var slot = Self.hash(text) & mask
+          while table[slot] != 0 {
+            let seen = reader.pointee.seen[base + Int(table[slot]) - 1]
+            if seen.count == text.count, equalBytes(range(seen), text) { throw .invalidFormat("Duplicate map key") }
+            slot = (slot + 1) & mask
           }
         }
         if let other, other[.text(String(decoding: text, as: UTF8.self))] != nil {
           throw .invalidFormat("Duplicate map key")
         }
+      }
+
+      /// Records the key just checked.
+      private mutating func remember(offset: Int, count: Int) {
+        reader.pointee.seen.append(.init(offset: offset, count: count))
+        let keys = reader.pointee.seen.count - base
+        if keys > Self.indexThreshold && keys * 2 > table.count {
+          table = [Int32](repeating: 0, count: Swift.max(64, table.count * 2))
+          for position in 0..<keys { insert(position) }
+        } else if !table.isEmpty {
+          insert(keys - 1)
+        }
+      }
+
+      private mutating func insert(_ position: Int) {
+        let mask = table.count - 1
+        var slot = Self.hash(range(reader.pointee.seen[base + position])) & mask
+        while table[slot] != 0 { slot = (slot + 1) & mask }
+        table[slot] = Int32(position + 1)
       }
 
       private mutating func nextKeyOrNil() throws(DeserializationError) -> Key? {

@@ -81,6 +81,28 @@
       }
     }
 
+    /// A map of text keys, `a` and `b` among them past the point where the reader indexes the keys.
+    private static func map(keys: [String]) -> [UInt8] {
+      var bytes: [UInt8] = [0xB8, UInt8(keys.count)]
+      for (index, key) in keys.enumerated() {
+        bytes += [UInt8(0x60 + key.utf8.count)] + Array(key.utf8) + [UInt8(index % 20)]
+      }
+      return bytes
+    }
+
+    @Test func largeMapsAreCheckedForDuplicateKeys() throws {
+      let keys = (0..<40).map { "key\($0)" }
+      let fine = Self.map(keys: keys)
+      #expect(try throughReader([String: Int].self, fine).count == 40)
+      #expect(try throughReader(CBORValue.self, fine) == CBORValue(decoding: Data(fine)))
+      for duplicate in [0, 16, 17, 33, 38] {
+        let bytes = Self.map(keys: Array(keys.dropLast()) + [keys[duplicate]])
+        #expect(throws: CBORError.self) { try CBORValue(decoding: Data(bytes)) }
+        #expect(throws: DeserializationError.self) { try throughReader([String: Int].self, bytes) }
+        #expect(throws: DeserializationError.self) { try throughReader(CBORValue.self, bytes) }
+      }
+    }
+
     @Test func indefiniteLengthIsRefusedByBothWhenTheOptionsSayNo() {
       let strict = CBORDecodingOptions(allowsIndefiniteLength: false)
       for bytes: [UInt8] in [[0x9F, 0xFF], [0xBF, 0xFF], [0x5F, 0xFF], [0x7F, 0xFF], [0x81, 0x9F, 0xFF], [0xA1, 0x7F, 0xFF, 0x01]] {
