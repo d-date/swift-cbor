@@ -277,6 +277,23 @@ import Testing
     #expect(throws: CBORError.self) { try CBORValue.raw(Data()).deterministicEncoding() }
   }
 
+  /// `[1, {"b": h'…', "a": 0}]` encoded in `size` bytes, either side of the
+  /// 4096 bytes past which the output buffer is not zeroed first.
+  @Test(arguments: [4095, 4096, 4097])
+  func itemsAroundAPageAreWrittenByteForByte(size: Int) throws {
+    let padding = Data((0..<size - 11).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) })
+    var map = CBORMap()
+    try map.append("b", .bytes(padding))
+    try map.append("a", 0)
+    let value = CBORValue.array([1, .map(map)])
+    let length = [UInt8(padding.count >> 8), UInt8(padding.count & 0xFF)]
+    let b = [0x61, 0x62, 0x59] + length + padding
+    let a: [UInt8] = [0x61, 0x61, 0x00]
+
+    #expect(value.encoded == Data([0x82, 0x01, 0xA2] + b + a))
+    #expect(try value.deterministicEncoding() == Data([0x82, 0x01, 0xA2] + a + b))
+  }
+
   // MARK: Round trips
 
   @Test func generatedItemsRoundTrip() throws {
