@@ -1,0 +1,659 @@
+#if Serialization && canImport(Serialization)
+  import CBOR
+  import Serialization
+
+  #if canImport(FoundationEssentials)
+    import FoundationEssentials
+  #else
+    import Foundation
+  #endif
+
+  /// The read position and the path of one document, shared by every deserializer of it.
+  ///
+  /// The deserializers do not copy the input: they move `decoder` over it, and the checks of
+  /// `CBORValue(decoding:options:)` (well-formedness, UTF-8, the nesting limit, indefinite lengths, duplicate keys)
+  /// are made by that decoder's own routines as each item is read. What a type leaves unread is read and
+  /// checked when its container finishes.
+  struct CBORReader {
+    enum Frame {
+      case index(Int)
+      case key(offset: Int, count: Int)
+      case integerKey(Int)
+      case other
+    }
+
+    struct KeyRange {
+      var offset: Int
+      var count: Int
+    }
+
+    var decoder: CBORValueDecoder
+    var frames: [Frame] = []
+    /// The text keys of the open maps, each map's keys after those of the maps around it.
+    var seen: [KeyRange] = []
+    /// Whether a deserializer was handed out for an item that nobody has read yet.
+    var outstanding = false
+
+    init(buffer: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
+      decoder = CBORValueDecoder(data: buffer, options: options)
+    }
+
+    var path: StructurePath {
+      StructurePath(
+        frames.compactMap { frame in
+          switch frame {
+          case .index(let index): index >= 0 ? .index(index) : nil
+          case .key(let offset, let count):
+            .stringKey(String(decoding: UnsafeRawBufferPointer(rebasing: decoder.data[offset..<offset + count]), as: UTF8.self))
+          case .integerKey(let key): .integerKey(key)
+          case .other: nil
+          }
+        }
+      )
+    }
+
+    mutating func setTopFrame(_ frame: Frame) {
+      frames[frames.count - 1] = frame
+    }
+
+    /// The initial byte of the next item, once the item may start: not a stray break, not too deep.
+    mutating func head() throws(CBORError) -> UInt8 {
+      guard decoder.offset < decoder.data.count else { throw .insufficientData }
+      let byte = decoder.data[decoder.offset]
+      if byte == 0xFF { throw .invalidFormat("Break outside an indefinite-length item") }
+      guard decoder.depth < decoder.options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+      return byte
+    }
+
+    /// Reads the next item and drops it, which checks it completely.
+    mutating func skip() throws(CBORError) {
+      outstanding = false
+      _ = try decoder.decode()
+    }
+
+    var nextKind: String {
+      guard decoder.offset < decoder.data.count else { return "end of data" }
+      let byte = decoder.data[decoder.offset]
+      switch byte >> 5 {
+      case 0, 1: return "integer"
+      case 2: return "byte string"
+      case 3: return "text string"
+      case 4: return "array"
+      case 5: return "map"
+      case 6: return "tag"
+      default:
+        switch byte & 0x1F {
+        case 20, 21: return "boolean"
+        case 22: return "null"
+        case 23: return "undefined"
+        case 25, 26, 27: return "floating-point number"
+        default: return "simple value"
+        }
+      }
+    }
+  }
+
+  extension DeserializationError {
+    init(_ error: CBORError) {
+      switch error {
+      case .invalidFormat(let message):
+        self = .dataCorrupted(message: message)
+      case .unsupportedType(let message):
+        self = .unsupportedType(message)
+      case .insufficientData:
+        self = .dataCorrupted(message: "The data ends before the item does")
+      case .invalidUTF8String:
+        self = .dataCorrupted(message: "A text string is not valid UTF-8")
+      }
+    }
+  }
+
+  @inline(__always)
+  private func convert<T>(_ body: () throws(CBORError) -> T) throws(DeserializationError) -> T {
+    do throws(CBORError) {
+      return try body()
+    } catch {
+      throw DeserializationError(error)
+    }
+  }
+
+  /// One item of the input, read as the type the caller asks for.
+  ///
+  /// A struct needs text keys; a dictionary may have keys of any type. An enum case is read as a one-entry
+  /// map from its name to a map of its associated values. Tags and simple values are refused, except the
+  /// bignum tags 2 and 3 where a 128-bit integer is asked for.
+  public struct CBORStreamDeserializer: CommonDeserializer, ~Escapable {
+    public typealias StructDeserializer = CBORStreamDeserializer.DictionaryDeserializer
+
+    let reader: UnsafeMutablePointer<CBORReader>
+
+    @_lifetime(immortal)
+    init(reader: UnsafeMutablePointer<CBORReader>) {
+      self.reader = reader
+    }
+
+    public var structurePath: StructurePath { reader.pointee.path }
+
+    private func mismatch(expected: String) -> DeserializationError {
+      .typeMismatch(expected: expected, found: reader.pointee.nextKind, at: reader.pointee.path)
+    }
+
+    public consuming func beginStruct() throws(DeserializationError) -> DictionaryDeserializer {
+      try beginMap()
+    }
+
+    public consuming func beginDictionary() throws(DeserializationError) -> DictionaryDeserializer {
+      try beginMap()
+    }
+
+    private func beginMap() throws(DeserializationError) -> DictionaryDeserializer {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte >> 5 == 5 else { throw mismatch(expected: "map") }
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      let count = try convert { () throws(CBORError) -> Int? in
+        let count = try reader.pointee.decoder.length(byte & 0x1F)
+        if let count {
+          // An entry is a key and a value, at least two bytes.
+          guard count <= (reader.pointee.decoder.data.count - reader.pointee.decoder.offset) / 2 else { throw .insufficientData }
+        }
+        return count
+      }
+      reader.pointee.decoder.depth += 1
+      reader.pointee.frames.append(.other)
+      return DictionaryDeserializer(reader: reader, remaining: count ?? -1)
+    }
+
+    public consuming func beginArray() throws(DeserializationError) -> ArrayDeserializer {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte >> 5 == 4 else { throw mismatch(expected: "array") }
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      let count = try convert { () throws(CBORError) -> Int? in
+        let count = try reader.pointee.decoder.length(byte & 0x1F)
+        if let count {
+          // An element is at least one byte.
+          guard count <= reader.pointee.decoder.data.count - reader.pointee.decoder.offset else { throw .insufficientData }
+        }
+        return count
+      }
+      reader.pointee.decoder.depth += 1
+      reader.pointee.frames.append(.index(-1))
+      return ArrayDeserializer(reader: reader, remaining: count ?? -1)
+    }
+
+    public consuming func deserialize(_: Bool.Type) throws(DeserializationError) -> Bool {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte == 0xF4 || byte == 0xF5 else { throw mismatch(expected: "boolean") }
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      return byte == 0xF5
+    }
+
+    private func integer<T: FixedWidthInteger>(_: T.Type) throws(DeserializationError) -> T {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      let magnitude: UInt128
+      let negative: Bool
+      switch byte >> 5 {
+      case 0, 1:
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        let n = try convert { () throws(CBORError) in try reader.pointee.decoder.argument(byte & 0x1F) }
+        (magnitude, negative) = (UInt128(n), byte >> 5 == 1)
+      case 6 where T.bitWidth == 128:
+        let start = reader.pointee.decoder.offset
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        let tag = try convert { () throws(CBORError) in try reader.pointee.decoder.argument(byte & 0x1F) }
+        guard tag == 2 || tag == 3 else {
+          reader.pointee.decoder.offset = start
+          throw mismatch(expected: "\(T.self)")
+        }
+        reader.pointee.decoder.depth += 1
+        defer { reader.pointee.decoder.depth -= 1 }
+        let content = try convert { () throws(CBORError) in try reader.pointee.decoder.decode() }
+        guard case .bytes(let data) = content else { throw mismatch(expected: "\(T.self)") }
+        guard let big = Self.bignum(data) else {
+          throw .dataCorrupted(at: reader.pointee.path, message: "A bignum does not fit in \(T.self)")
+        }
+        (magnitude, negative) = (big, tag == 3)
+      default:
+        throw mismatch(expected: "\(T.self)")
+      }
+      guard let result = T(exactly: magnitude), !negative || (T.isSigned && result >= 0) else {
+        throw .dataCorrupted(at: reader.pointee.path, message: "integer does not fit in \(T.self)")
+      }
+      return negative ? ~result : result
+    }
+
+    private static func bignum(_ data: Data) -> UInt128? {
+      var result: UInt128 = 0
+      for byte in data {
+        guard result >> 120 == 0 else { return nil }
+        result = result << 8 | UInt128(byte)
+      }
+      return result
+    }
+
+    public consuming func deserialize(_ type: Int.Type) throws(DeserializationError) -> Int { try integer(type) }
+    public consuming func deserialize(_ type: Int8.Type) throws(DeserializationError) -> Int8 { try integer(type) }
+    public consuming func deserialize(_ type: Int16.Type) throws(DeserializationError) -> Int16 { try integer(type) }
+    public consuming func deserialize(_ type: Int32.Type) throws(DeserializationError) -> Int32 { try integer(type) }
+    public consuming func deserialize(_ type: Int64.Type) throws(DeserializationError) -> Int64 { try integer(type) }
+    public consuming func deserialize(_ type: Int128.Type) throws(DeserializationError) -> Int128 { try integer(type) }
+    public consuming func deserialize(_ type: UInt.Type) throws(DeserializationError) -> UInt { try integer(type) }
+    public consuming func deserialize(_ type: UInt8.Type) throws(DeserializationError) -> UInt8 { try integer(type) }
+    public consuming func deserialize(_ type: UInt16.Type) throws(DeserializationError) -> UInt16 { try integer(type) }
+    public consuming func deserialize(_ type: UInt32.Type) throws(DeserializationError) -> UInt32 { try integer(type) }
+    public consuming func deserialize(_ type: UInt64.Type) throws(DeserializationError) -> UInt64 { try integer(type) }
+    public consuming func deserialize(_ type: UInt128.Type) throws(DeserializationError) -> UInt128 { try integer(type) }
+
+    /// A float of any width, or an integer, as a `Double`; `single` is set for a half or single float.
+    private func double(single: inout Float?) throws(DeserializationError) -> Double {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      let info = byte & 0x1F
+      switch byte >> 5 {
+      case 0, 1:
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        let n = try convert { () throws(CBORError) in try reader.pointee.decoder.argument(info) }
+        return byte >> 5 == 0 ? Double(n) : -1 - Double(n)
+      case 7 where (25...27).contains(info):
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        let bits = try convert { () throws(CBORError) in try reader.pointee.decoder.argument(info) }
+        switch info {
+        case 25:
+          let float = CBORValueDecoder.float(halfBits: UInt16(bits))
+          single = float
+          return Double(float)
+        case 26:
+          let float = Float(bitPattern: UInt32(bits))
+          single = float
+          return Double(float)
+        default:
+          return Double(bitPattern: bits)
+        }
+      default:
+        throw mismatch(expected: "number")
+      }
+    }
+
+    public consuming func deserialize(_ type: Double.Type) throws(DeserializationError) -> Double {
+      var single: Float?
+      return try double(single: &single)
+    }
+
+    public consuming func deserialize(_ type: Float.Type) throws(DeserializationError) -> Float {
+      var single: Float?
+      let double = try double(single: &single)
+      if let single { return single }
+      let result = Float(double)
+      guard !(double.isFinite && result.isInfinite) else {
+        throw .dataCorrupted(at: reader.pointee.path, message: "\(double) does not fit in Float")
+      }
+      return result
+    }
+
+    public consuming func deserialize(_: String.Type) throws(DeserializationError) -> String {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte >> 5 == 3 else { throw mismatch(expected: "text string") }
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      return try convert { () throws(CBORError) in try reader.pointee.decoder.textString(byte & 0x1F) }
+    }
+
+    @_lifetime(copy self)
+    public consuming func deserializeString<V: DeserializationStringVisitor & ~Copyable>(_ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
+      let text = try deserialize(String.self)
+      return try visitor.visitString(text)
+    }
+
+    @_lifetime(copy self)
+    public consuming func deserializeBytes<V: DeserializationBytesVisitor & ~Copyable>(_ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte >> 5 == 2 else { throw mismatch(expected: "byte string") }
+      return try Self.visitBytes(reader, byte, visitor)
+    }
+
+    /// A definite byte string is handed to the visitor where it lies in the input.
+    @_lifetime(immortal)
+    private static func visitBytes<V: DeserializationBytesVisitor & ~Copyable>(_ reader: UnsafeMutablePointer<CBORReader>, _ byte: UInt8, _ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      let count = try convert { () throws(CBORError) in try reader.pointee.decoder.length(byte & 0x1F) }
+      guard let count else {
+        let joined = try convert { () throws(CBORError) in try reader.pointee.decoder.chunks(majorType: 2) }
+        let bytes = [UInt8](joined)
+        return try visitor.visitBytes(bytes.span.bytes)
+      }
+      let slice = try convert { () throws(CBORError) in try reader.pointee.decoder.take(count) }
+      return try visitor.visitBytes(RawSpan(_unsafeBytes: slice))
+    }
+
+    public mutating func deserializeNil() throws(DeserializationError) -> Bool {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      guard byte == 0xF6 || byte == 0xF7 else { return false }
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      return true
+    }
+
+    public consuming func skip() throws(DeserializationError) {
+      try convert { () throws(CBORError) in try reader.pointee.skip() }
+    }
+
+    public var supportsDeserializeAny: Bool { true }
+
+    @_lifetime(copy self)
+    public consuming func deserializeAny<V: CommonDeserializationVisitor>(_ visitor: V) throws(DeserializationError) -> V.DeserializedValue {
+      let byte = try convert { () throws(CBORError) in try reader.pointee.head() }
+      let info = byte & 0x1F
+      switch byte >> 5 {
+      case 0:
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        return try visitor.visit(try convert { () throws(CBORError) in try reader.pointee.decoder.argument(info) })
+      case 1:
+        reader.pointee.outstanding = false
+        reader.pointee.decoder.offset += 1
+        let n = try convert { () throws(CBORError) in try reader.pointee.decoder.argument(info) }
+        if n <= UInt64(Int64.max) { return try visitor.visit(-1 - Int64(n)) }
+        return try visitor.visit(-1 - Int128(n))
+      case 2:
+        return try Self.visitBytes(reader, byte, visitor)
+      case 3:
+        return try visitor.visitString(try deserialize(String.self))
+      case 4:
+        var array = try beginArray()
+        let result = try visitor.visit(deserializer: &array)
+        try array.finish()
+        return result
+      case 5:
+        var map = try beginDictionary()
+        let result = try visitor.visit(deserializer: &map)
+        try map.finish()
+        return result
+      case 6:
+        throw .unsupportedType("tag", at: reader.pointee.path)
+      default:
+        switch info {
+        case 20, 21:
+          return try visitor.visit(try deserialize(Bool.self))
+        case 22, 23:
+          reader.pointee.outstanding = false
+          reader.pointee.decoder.offset += 1
+          return try visitor.visitNone()
+        case 25, 26:
+          return try visitor.visit(try deserialize(Float.self))
+        case 27:
+          return try visitor.visit(try deserialize(Double.self))
+        default:
+          throw .unsupportedType("simple value", at: reader.pointee.path)
+        }
+      }
+    }
+  }
+
+  extension CBORStreamDeserializer {
+    /// The key of a struct field, as it lies in the input or, for an indefinite-length key, joined.
+    public struct FieldDeserializer: CommonFieldDeserializer {
+      let bytes: UnsafeRawBufferPointer
+      let joined: String?
+
+      public func deserialize<T: DeserializationField>(_: T.Type) throws(DeserializationError) -> T {
+        if let joined { return try T.field(for: joined) }
+        return try T.field(for: UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: false))
+      }
+
+      public func matches(_ field: some DeserializationField) -> Bool {
+        if let joined { return field.matches(joined) }
+        return field.matches(UTF8Span(unchecked: Span(_unsafeBytes: bytes), isKnownASCII: false))
+      }
+    }
+
+    /// The entries of a map, read as the fields of a struct (text keys) or as a dictionary (any keys).
+    public struct DictionaryDeserializer: CommonStructDeserializer, CommonDictionaryDeserializer {
+      public typealias FieldDeserializer = CBORStreamDeserializer.FieldDeserializer
+      public typealias KeyDeserializer = CBORStreamDeserializer
+      public typealias ValueDeserializer = CBORStreamDeserializer
+
+      enum Key {
+        case text(offset: Int, count: Int)
+        case other(CBORValue)
+      }
+
+      let reader: UnsafeMutablePointer<CBORReader>
+      /// Entries left, or -1 until the break of an indefinite-length map.
+      var remaining: Int
+      let base: Int
+      /// The keys that are not definite-length text strings, with the text ones among them.
+      var other: CBORMap?
+      var keyStart = 0
+
+      init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {
+        self.reader = reader
+        self.remaining = remaining
+        base = reader.pointee.seen.count
+      }
+
+      public var capacityHint: Int? { remaining >= 0 ? Swift.min(remaining, 16_384) : nil }
+      public var structurePath: StructurePath { reader.pointee.path }
+
+      private mutating func scanKey() throws(CBORError) -> Key? {
+        if reader.pointee.outstanding { try reader.pointee.skip() }
+        if remaining == 0 { return nil }
+        if remaining < 0 {
+          let decoder = reader.pointee.decoder
+          guard decoder.offset < decoder.data.count else { throw .insufficientData }
+          if decoder.data[decoder.offset] == 0xFF {
+            reader.pointee.decoder.offset += 1
+            remaining = 0
+            return nil
+          }
+        } else {
+          remaining -= 1
+        }
+        keyStart = reader.pointee.decoder.offset
+        let byte = try reader.pointee.head()
+        if byte >> 5 == 3 && byte & 0x1F != 31 {
+          reader.pointee.decoder.offset += 1
+          let count = try reader.pointee.decoder.length(byte & 0x1F)!
+          let text = try reader.pointee.decoder.take(count)
+          try reader.pointee.decoder.validateText(text)
+          let offset = reader.pointee.decoder.offset - count
+          try checkDuplicate(text: text)
+          reader.pointee.seen.append(.init(offset: offset, count: count))
+          return .text(offset: offset, count: count)
+        }
+        let key = try reader.pointee.decoder.decode()
+        if case .text(let text) = key {
+          var text = text
+          var failure: CBORError?
+          text.withUTF8 { bytes in
+            do throws(CBORError) { try checkDuplicate(text: UnsafeRawBufferPointer(bytes)) } catch { failure = error }
+          }
+          if let failure { throw failure }
+        }
+        if other == nil { other = CBORMap() }
+        try other!.append(key, .null)
+        return .other(key)
+      }
+
+      private func checkDuplicate(text: UnsafeRawBufferPointer) throws(CBORError) {
+        let data = reader.pointee.decoder.data
+        for index in base..<reader.pointee.seen.count {
+          let range = reader.pointee.seen[index]
+          if range.count == text.count, equalBytes(UnsafeRawBufferPointer(rebasing: data[range.offset..<range.offset + range.count]), text) {
+            throw .invalidFormat("Duplicate map key")
+          }
+        }
+        if let other, other[.text(String(decoding: text, as: UTF8.self))] != nil {
+          throw .invalidFormat("Duplicate map key")
+        }
+      }
+
+      private mutating func nextKeyOrNil() throws(DeserializationError) -> Key? {
+        do throws(CBORError) {
+          return try scanKey()
+        } catch {
+          throw DeserializationError(error)
+        }
+      }
+
+      private func notText(_ key: CBORValue) -> DeserializationError {
+        let kind: String
+        switch key {
+        case .unsigned, .negative: kind = "integer"
+        case .bytes: kind = "byte string"
+        case .array: kind = "array"
+        case .map: kind = "map"
+        case .tagged: kind = "tag"
+        case .bool: kind = "boolean"
+        case .null: kind = "null"
+        case .undefined: kind = "undefined"
+        case .float, .double: kind = "floating-point number"
+        case .simple, .raw, .text: kind = "simple value"
+        }
+        return .typeMismatch(expected: "text key", found: kind, at: reader.pointee.path)
+      }
+
+      public mutating func nextField() throws(DeserializationError) -> FieldDeserializer? {
+        guard let key = try nextKeyOrNil() else { return nil }
+        switch key {
+        case .text(let offset, let count):
+          reader.pointee.setTopFrame(.key(offset: offset, count: count))
+          let bytes = UnsafeRawBufferPointer(rebasing: reader.pointee.decoder.data[offset..<offset + count])
+          return FieldDeserializer(bytes: bytes, joined: nil)
+        case .other(.text(let text)):
+          reader.pointee.setTopFrame(.other)
+          return FieldDeserializer(bytes: UnsafeRawBufferPointer(start: nil, count: 0), joined: text)
+        case .other(let key):
+          throw notText(key)
+        }
+      }
+
+      public mutating func nextKey() throws(DeserializationError) -> String? {
+        guard let key = try nextKeyOrNil() else { return nil }
+        switch key {
+        case .text(let offset, let count):
+          reader.pointee.setTopFrame(.key(offset: offset, count: count))
+          return String(decoding: UnsafeRawBufferPointer(rebasing: reader.pointee.decoder.data[offset..<offset + count]), as: UTF8.self)
+        case .other(.text(let text)):
+          reader.pointee.setTopFrame(.other)
+          return text
+        case .other(let key):
+          throw notText(key)
+        }
+      }
+
+      @_lifetime(&self)
+      public mutating func nextKeyDeserializer() throws(DeserializationError) -> CBORStreamDeserializer? {
+        guard let key = try nextKeyOrNil() else { return nil }
+        switch key {
+        case .text(let offset, let count): reader.pointee.setTopFrame(.key(offset: offset, count: count))
+        case .other(.unsigned(let n)): reader.pointee.setTopFrame(Int(exactly: n).map { .integerKey($0) } ?? .other)
+        case .other: reader.pointee.setTopFrame(.other)
+        }
+        reader.pointee.decoder.offset = keyStart
+        reader.pointee.outstanding = true
+        return CBORStreamDeserializer(reader: reader)
+      }
+
+      @_lifetime(&self)
+      public mutating func nextValue() throws(DeserializationError) -> CBORStreamDeserializer {
+        precondition(reader.pointee.decoder.offset > 0, "nextValue() must follow nextField(), nextKey() or nextKeyDeserializer()")
+        if reader.pointee.outstanding {
+          try convert { () throws(CBORError) in try reader.pointee.skip() }
+        }
+        reader.pointee.outstanding = true
+        return CBORStreamDeserializer(reader: reader)
+      }
+
+      @_lifetime(&self)
+      public mutating func expectField(required: Bool, matchingClosure: (UTF8Span) -> Bool) throws(DeserializationError) -> CBORStreamDeserializer? {
+        guard !reader.pointee.outstanding, remaining != 0 else { return nil }
+        var peek = reader.pointee.decoder
+        if remaining < 0 {
+          guard peek.offset < peek.data.count, peek.data[peek.offset] != 0xFF else { return nil }
+        }
+        guard peek.offset < peek.data.count else { return nil }
+        let byte = peek.data[peek.offset]
+        guard byte >> 5 == 3, byte & 0x1F != 31 else { return nil }
+        peek.offset += 1
+        let text: UnsafeRawBufferPointer
+        do throws(CBORError) {
+          guard let count = try peek.length(byte & 0x1F) else { return nil }
+          text = try peek.take(count)
+          try peek.validateText(text)
+        } catch {
+          throw DeserializationError(error)
+        }
+        guard matchingClosure(UTF8Span(unchecked: Span(_unsafeBytes: text), isKnownASCII: false)) else { return nil }
+        guard let key = try nextKeyOrNil(), case .text(let offset, let count) = key else { return nil }
+        reader.pointee.setTopFrame(.key(offset: offset, count: count))
+        reader.pointee.outstanding = true
+        return CBORStreamDeserializer(reader: reader)
+      }
+
+      public consuming func finish() throws(DeserializationError) {
+        while try nextKeyOrNil() != nil {
+          try convert { () throws(CBORError) in try reader.pointee.skip() }
+        }
+        reader.pointee.seen.removeSubrange(base...)
+        reader.pointee.decoder.depth -= 1
+        reader.pointee.frames.removeLast()
+      }
+    }
+
+    public struct ArrayDeserializer: CommonArrayDeserializer {
+      public typealias ElementDeserializer = CBORStreamDeserializer
+
+      let reader: UnsafeMutablePointer<CBORReader>
+      var remaining: Int
+      var index = 0
+
+      init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {
+        self.reader = reader
+        self.remaining = remaining
+      }
+
+      public var capacityHint: Int? { remaining >= 0 ? Swift.min(remaining, 16_384) : nil }
+      public var structurePath: StructurePath { reader.pointee.path }
+
+      private mutating func advance() throws(CBORError) -> Bool {
+        if reader.pointee.outstanding { try reader.pointee.skip() }
+        if remaining == 0 { return false }
+        if remaining < 0 {
+          let decoder = reader.pointee.decoder
+          guard decoder.offset < decoder.data.count else { throw .insufficientData }
+          if decoder.data[decoder.offset] == 0xFF {
+            reader.pointee.decoder.offset += 1
+            remaining = 0
+            return false
+          }
+        } else {
+          remaining -= 1
+        }
+        return true
+      }
+
+      @_lifetime(&self)
+      public mutating func nextElement() throws(DeserializationError) -> CBORStreamDeserializer? {
+        guard try convert({ () throws(CBORError) in try advance() }) else { return nil }
+        reader.pointee.setTopFrame(.index(index))
+        index += 1
+        reader.pointee.outstanding = true
+        return CBORStreamDeserializer(reader: reader)
+      }
+
+      public consuming func finish() throws(DeserializationError) {
+        while try convert({ () throws(CBORError) in try advance() }) {
+          try convert { () throws(CBORError) in try reader.pointee.skip() }
+        }
+        reader.pointee.decoder.depth -= 1
+        reader.pointee.frames.removeLast()
+      }
+    }
+  }
+#endif

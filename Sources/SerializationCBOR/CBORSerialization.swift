@@ -56,17 +56,29 @@
     }
 
     public func deserialize<T: CommonDeserializable>(_ type: T.Type, from data: Data) throws(DeserializationError) -> T {
-      let value: CBORValue
-      do throws(CBORError) {
-        value = try CBORValue(decoding: data, options: options)
-      } catch {
-        throw DeserializationError(error)
-      }
-      return try CBORValueDeserializer(value: value, state: CBORDeserializationState()).deserialize(type)
+      var result: Result<T, DeserializationError>?
+      data.withUnsafeBytes { result = read(type, $0) }
+      return try result!.get()
     }
 
     public func deserialize<T: CommonDeserializable>(_ type: T.Type, from bytes: RawSpan) throws(DeserializationError) -> T {
-      try deserialize(type, from: Data(bytes))
+      try bytes.withUnsafeBytes { (buffer) throws(DeserializationError) in try read(type, buffer).get() }
+    }
+
+    private func read<T: CommonDeserializable>(_ type: T.Type, _ buffer: UnsafeRawBufferPointer) -> Result<T, DeserializationError> {
+      var reader = CBORReader(buffer: buffer, options: options)
+      return withUnsafeMutablePointer(to: &reader) { pointer in
+        Result { () throws(DeserializationError) in
+          let value = try CBORStreamDeserializer(reader: pointer).deserialize(type)
+          let offset = pointer.pointee.decoder.offset
+          guard offset == buffer.count else {
+            throw DeserializationError(
+              .invalidFormat("Trailing bytes after the top-level item: \(buffer.count - offset) unread")
+            )
+          }
+          return value
+        }
+      }
     }
 
     /// Reads `data` as the item it is, tags and simple values included.
