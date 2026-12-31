@@ -54,21 +54,44 @@ extension CBORValue {
   }
 
   public init(decoding data: Data, options: CBORDecodingOptions) throws(CBORError) {
-    var decoder = CBORValueDecoder(data: data, options: options)
-    let value = try decoder.decode()
-    // `decoder.offset` is zero-based even when `data` is a slice, because the
-    // decoder re-bases in its initialiser.
-    guard decoder.offset == data.count else {
-      throw .invalidFormat(
-        "Trailing bytes after the top-level item: \(data.count - decoder.offset) unread"
-      )
+    self = try Self.decode(data, options: options)
+  }
+
+  /// Decodes `bytes` as exactly one CBOR item, reading them where they are.
+  public init(
+    decoding bytes: some ContiguousBytes,
+    options: CBORDecodingOptions = CBORDecodingOptions()
+  ) throws(CBORError) {
+    self = try Self.decode(bytes, options: options)
+  }
+
+  private static func decode(
+    _ bytes: some ContiguousBytes,
+    options: CBORDecodingOptions
+  ) throws(CBORError) -> CBORValue {
+    var failure: CBORError?
+    let value: CBORValue? = bytes.withUnsafeBytes { buffer in
+      var decoder = CBORValueDecoder(data: buffer, options: options)
+      do throws(CBORError) {
+        let value = try decoder.decode()
+        guard decoder.offset == buffer.count else {
+          throw .invalidFormat(
+            "Trailing bytes after the top-level item: \(buffer.count - decoder.offset) unread"
+          )
+        }
+        return value
+      } catch {
+        failure = error
+        return nil
+      }
     }
-    self = value
+    guard let value else { throw failure! }
+    return value
   }
 }
 
 private struct CBORValueDecoder {
-  let data: Data
+  let data: UnsafeRawBufferPointer
   let options: CBORDecodingOptions
   /// Invariant: `0 <= offset && offset <= data.count`. Every advance is guarded
   /// first, so `data.count - offset` never goes negative. Length checks are
@@ -77,9 +100,8 @@ private struct CBORValueDecoder {
   var offset = 0
   private var depth = 0
 
-  init(data: Data, options: CBORDecodingOptions) {
-    // `Data` indices are absolute, so a slice starts at its own `startIndex`.
-    self.data = data.startIndex == 0 ? data : Data(data)
+  init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
+    self.data = data
     self.options = options
   }
 
@@ -115,7 +137,7 @@ private struct CBORValueDecoder {
     case 2:
       return .bytes(try byteString(majorType: 2, info))
     case 3:
-      return .text(try string(try byteString(majorType: 3, info)))
+      return .text(try textString(info))
     case 4:
       return .array(try array(info))
     case 5:
@@ -129,8 +151,8 @@ private struct CBORValueDecoder {
   }
 
   private mutating func array(_ info: UInt8) throws(CBORError) -> [CBORValue] {
-    var elements: [CBORValue] = []
     guard let count = try length(info) else {
+      var elements: [CBORValue] = []
       while let element = try decodeOrBreak() {
         elements.append(element)
       }
@@ -140,29 +162,37 @@ private struct CBORValueDecoder {
     // left can never be met. Checking first keeps the loop from running
     // towards an attacker-chosen count.
     guard count <= data.count - offset else { throw .insufficientData }
+    var elements: [CBORValue] = []
+    elements.reserveCapacity(Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
       elements.append(try decode())
     }
     return elements
   }
 
+  /// Every nesting level could otherwise reserve for all the bytes left, so
+  /// 64 levels over a few megabytes would ask for gigabytes up front.
+  private static var reservationLimit: Int { 16_384 }
+
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
-    var map = CBORMap()
     guard let count = try length(info) else {
+      var map = CBORMap()
       while let key = try decodeOrBreak() {
-        try map.append(key, try decode())
+        try map.appendUnchecked(key, try decode())
       }
       return map
     }
     // An entry is a key and a value, at least two bytes.
     guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+    var map = CBORMap(minimumCapacity: Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
       let key = try decode()
-      try map.append(key, try decode())
+      try map.appendUnchecked(key, try decode())
     }
     return map
   }
 
+  @inline(__always)
   private mutating func argument(_ info: UInt8) throws(CBORError) -> UInt64 {
     switch info {
     case 0...23: UInt64(info)
@@ -175,11 +205,15 @@ private struct CBORValueDecoder {
     }
   }
 
+  @inline(__always)
   private mutating func readBigEndian(byteCount: Int) throws(CBORError) -> UInt64 {
     guard byteCount <= data.count - offset else { throw .insufficientData }
-    var value: UInt64 = 0
-    for byte in data[offset..<offset + byteCount] {
-      value = value << 8 | UInt64(byte)
+    let value: UInt64
+    switch byteCount {
+    case 1: value = UInt64(data[offset])
+    case 2: value = UInt64(data.loadUnaligned(fromByteOffset: offset, as: UInt16.self).bigEndian)
+    case 4: value = UInt64(data.loadUnaligned(fromByteOffset: offset, as: UInt32.self).bigEndian)
+    default: value = data.loadUnaligned(fromByteOffset: offset, as: UInt64.self).bigEndian
     }
     offset += byteCount
     return value
@@ -199,9 +233,9 @@ private struct CBORValueDecoder {
     return length
   }
 
-  private mutating func take(_ count: Int) throws(CBORError) -> Data {
+  private mutating func take(_ count: Int) throws(CBORError) -> UnsafeRawBufferPointer {
     guard count <= data.count - offset else { throw .insufficientData }
-    let result = data.subdata(in: offset..<offset + count)
+    let result = UnsafeRawBufferPointer(rebasing: data[offset..<offset + count])
     offset += count
     return result
   }
@@ -211,33 +245,47 @@ private struct CBORValueDecoder {
   /// cannot span two chunks.
   private mutating func byteString(majorType: UInt8, _ info: UInt8) throws(CBORError) -> Data {
     guard let count = try length(info) else {
-      var content = Data()
-      while offset < data.count, data[offset] != 0xFF {
-        let head = data[offset]
-        guard head >> 5 == majorType, head & 0x1F != 31 else {
-          throw .invalidFormat("Chunk of an indefinite-length string is not a definite string of its type")
-        }
-        offset += 1
-        guard let chunkCount = Int(exactly: try argument(head & 0x1F)) else {
-          throw .invalidFormat("Length too large")
-        }
-        let chunk = try take(chunkCount)
-        if majorType == 3 { _ = try string(chunk) }
-        content.append(chunk)
-      }
-      guard offset < data.count else { throw .insufficientData }
-      offset += 1
-      return content
+      return try chunks(majorType: majorType)
     }
-    return try take(count)
+    return Data(try take(count))
   }
 
-  private func string(_ bytes: Data) throws(CBORError) -> String {
+  private mutating func textString(_ info: UInt8) throws(CBORError) -> String {
+    guard let count = try length(info) else {
+      return String(decoding: try chunks(majorType: 3), as: UTF8.self)
+    }
+    return try string(try take(count))
+  }
+
+  private mutating func chunks(majorType: UInt8) throws(CBORError) -> Data {
+    var content = Data()
+    while offset < data.count, data[offset] != 0xFF {
+      let head = data[offset]
+      guard head >> 5 == majorType, head & 0x1F != 31 else {
+        throw .invalidFormat("Chunk of an indefinite-length string is not a definite string of its type")
+      }
+      offset += 1
+      guard let chunkCount = Int(exactly: try argument(head & 0x1F)) else {
+        throw .invalidFormat("Length too large")
+      }
+      let chunk = try take(chunkCount)
+      if majorType == 3 { _ = try string(chunk) }
+      content.append(contentsOf: chunk)
+    }
+    guard offset < data.count else { throw .insufficientData }
+    offset += 1
+    return content
+  }
+
+  private func string(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> String {
     // Repair replaces every invalid sequence with U+FFFD, so the bytes survive
     // the round trip only if they were valid. `String(data:encoding:)` is not
     // used: it may drop a leading byte order mark.
     let text = String(decoding: bytes, as: UTF8.self)
-    guard text.utf8.elementsEqual(bytes) else { throw .invalidUTF8String }
+    let utf8 = text.utf8
+    guard utf8.count == bytes.count,
+      utf8.withContiguousStorageIfAvailable({ equalBytes(UnsafeRawBufferPointer($0), bytes) }) ?? utf8.elementsEqual(bytes)
+    else { throw .invalidUTF8String }
     return text
   }
 

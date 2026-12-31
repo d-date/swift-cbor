@@ -20,9 +20,16 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   public private(set) var entries: [Entry] = []
-  private var positions: [CBORValue: Int] = [:]
+  /// Built once a map outgrows ``indexThreshold`` entries; a scan is faster below it.
+  private var positions: [CBORValue: Int]?
+
+  private static var indexThreshold: Int { 8 }
 
   public init() {}
+
+  init(minimumCapacity: Int) {
+    entries.reserveCapacity(minimumCapacity)
+  }
 
   public init(_ entries: some Sequence<(CBORValue, CBORValue)>) throws(CBORError) {
     for (key, value) in entries {
@@ -44,16 +51,39 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   public var keys: [CBORValue] { entries.map(\.key) }
 
   public subscript(key: CBORValue) -> CBORValue? {
-    positions[key].map { entries[$0].value }
+    position(of: key).map { entries[$0].value }
+  }
+
+  private func position(of key: CBORValue) -> Int? {
+    if let positions { return positions[key] }
+    switch key {
+    case .array, .map, .tagged:
+      // Comparing nested keys walks them at every level; a hash rules most out first.
+      let hash = key.hashValue
+      return entries.firstIndex { $0.key.hashValue == hash && $0.key == key }
+    default:
+      return entries.firstIndex { $0.key == key }
+    }
   }
 
   public mutating func append(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
     try Self.validate(key)
-    guard positions[key] == nil else {
+    try appendUnchecked(key, value)
+  }
+
+  /// For keys that cannot hold a `.raw` item, such as the decoder's.
+  mutating func appendUnchecked(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
+    guard position(of: key) == nil else {
       throw .invalidFormat("Duplicate map key")
     }
-    positions[key] = entries.count
     entries.append(Entry(key: key, value: value))
+    if positions != nil {
+      positions![key] = entries.count - 1
+    } else if entries.count > Self.indexThreshold {
+      var index = [CBORValue: Int](minimumCapacity: entries.count * 2)
+      for (position, entry) in entries.enumerated() { index[entry.key] = position }
+      positions = index
+    }
   }
 
   private static func validate(_ key: CBORValue) throws(CBORError) {

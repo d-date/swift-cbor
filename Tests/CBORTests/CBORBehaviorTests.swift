@@ -4,6 +4,20 @@ import Testing
 @testable import CBOR
 
 @Suite struct CBORBehaviorTests {
+  // MARK: Input
+
+  @Test func anyContiguousBytesDecodeLikeData() throws {
+    let item = hex("a26161016162820203")
+    let expected = try CBORValue(decoding: item)
+    let padded = Data([0xFF, 0xFF]) + item + Data([0xEE])
+
+    #expect(try CBORValue(decoding: [UInt8](item)) == expected)
+    #expect(try CBORValue(decoding: padded[2..<(2 + item.count)]) == expected)
+    #expect(try item.withUnsafeBytes { try CBORValue(decoding: $0) } == expected)
+    #expect(throws: CBORError.self) { try CBORValue(decoding: padded[2...]) }
+    #expect(throws: CBORError.self) { try CBORValue(decoding: [UInt8]()) }
+  }
+
   // MARK: Options
 
   static let mdoc = CBORDecodingOptions(maxDepth: 32, allowsIndefiniteLength: false)
@@ -83,6 +97,31 @@ import Testing
   ])
   func aDuplicateKeyIsRejected(item: String) {
     #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+  }
+
+  @Test func aLargeMapKeepsToTheSameKeyRules() throws {
+    var map = CBORMap()
+    for index in 0..<20 { try map.append(CBORValue(index), .text("v\(index)")) }
+    try map.append(.float(1.5), 1)
+    try map.append("é", 2)
+
+    #expect(map[CBORValue(13)] == "v13")
+    #expect(map[.double(1.5)] == 1)
+    #expect(map[.text("\u{65}\u{301}")] == nil)
+    #expect(map[.text("é")] == 2)
+    #expect(map[CBORValue(20)] == nil)
+    #expect(throws: CBORError.self) { try map.append(CBORValue(13), 0) }
+    #expect(throws: CBORError.self) { try map.append(.double(1.5), 0) }
+    #expect(map.count == 22)
+  }
+
+  @Test func aDuplicateKeyInALargeDecodedMapIsRejected() throws {
+    let distinct = Data([0xAC]) + Data((0..<12).flatMap { [UInt8($0), 0x00] })
+    _ = try CBORValue(decoding: distinct)
+    let repeated = Data([0xAD]) + Data((0..<12).flatMap { [UInt8($0), 0x00] }) + Data([0x03, 0x01])
+    #expect(throws: CBORError.self) { try CBORValue(decoding: repeated) }
+    let floats = Data([0xAD]) + Data((0..<11).flatMap { [UInt8($0), 0x00] }) + hex("f93e00 00 fb3ff8000000000000 01".filter { $0 != " " })
+    #expect(throws: CBORError.self) { try CBORValue(decoding: floats) }
   }
 
   @Test func indefiniteStringsDecodeLikeDefiniteOnes() throws {
@@ -231,6 +270,28 @@ import Testing
     #expect(throws: CBORError.self) { try CBORValue.raw(hex("1801")).deterministicEncoding() }
     #expect(throws: CBORError.self) { try CBORValue.raw(hex("9fff")).deterministicEncoding() }
     #expect(throws: CBORError.self) { try CBORValue.raw(hex("ff")).deterministicEncoding() }
+  }
+
+  @Test func anEmptyRawItemWritesNothingAndIsNotDeterministic() throws {
+    #expect(CBORValue.raw(Data()).encoded.isEmpty)
+    #expect(throws: CBORError.self) { try CBORValue.raw(Data()).deterministicEncoding() }
+  }
+
+  /// `[1, {"b": h'…', "a": 0}]` encoded in `size` bytes, either side of the
+  /// 4096 bytes past which the output buffer is not zeroed first.
+  @Test(arguments: [4095, 4096, 4097])
+  func itemsAroundAPageAreWrittenByteForByte(size: Int) throws {
+    let padding = Data((0..<size - 11).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) })
+    var map = CBORMap()
+    try map.append("b", .bytes(padding))
+    try map.append("a", 0)
+    let value = CBORValue.array([1, .map(map)])
+    let length = [UInt8(padding.count >> 8), UInt8(padding.count & 0xFF)]
+    let b = [0x61, 0x62, 0x59] + length + padding
+    let a: [UInt8] = [0x61, 0x61, 0x00]
+
+    #expect(value.encoded == Data([0x82, 0x01, 0xA2] + b + a))
+    #expect(try value.deterministicEncoding() == Data([0x82, 0x01, 0xA2] + a + b))
   }
 
   // MARK: Round trips

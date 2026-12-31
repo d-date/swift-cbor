@@ -17,7 +17,51 @@ decoded.mapValue?[1]?.intValue  // 2
 - `CBORValue` equality is the data model's (§5.6.1), so a map cannot hold two keys the RFC calls duplicates: `1.0` in half, single and double precision is one key, `-0.0` is `0.0`, and two maps with the same pairs in another order are equal. Integers and floats stay apart. Compare `encoded` to tell equal values apart on the wire.
 - `CBORDecodingOptions` sets `maxDepth` and `allowsIndefiniteLength`; a protocol that forbids indefinite lengths passes `false`.
 - `deterministicEncoding()` writes Core Deterministic Encoding (§4.2.1). `encoded` writes definite lengths in the order the map holds.
+- Decoding takes `Data`, `[UInt8]` or any `ContiguousBytes` and reads the bytes where they are.
 - Decoding throws `CBORError`; trailing bytes after the item are an error.
+
+## Performance
+
+`Benchmarks/` is a separate package, so this package has no dependencies. It runs the same workloads through swift-cbor, [SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1 and [PotentCBOR](https://github.com/outfoxx/PotentCodables) 3.5.3, each through its own value tree: bytes to a tree, and a tree to bytes.
+
+```sh
+Benchmarks/run.sh              # every library, three sweeps, median of the sweeps
+Benchmarks/run.sh swift-cbor   # only the benchmarks whose name matches
+```
+
+Every benchmark runs in its own process and reports the p50 wall clock of an iteration, the allocations of an iteration, and peak resident memory. The run stops if a benchmark fails or does no work. The workloads are generated from a fixed seed:
+
+1. An mdoc DeviceResponse: 20 tag 24 items with a 10 KiB portrait, an MSO and a COSE_Sign1 with two certificates. Decoding also decodes every tag 24 payload, as a reader does.
+2. 1,000 records `{"id", "name", "score", "tags", "active"}`.
+3. 10,000 integers of mixed width (a) and 10,000 doubles (b).
+4. One 1 MiB byte string (a) and 1,000 byte strings of 1 KiB (b).
+5. 1,000 COSE-header-shaped maps with 3 to 6 integer keys, decoded one by one.
+
+Apple M3 Max, macOS 27.3, Swift 6.4.4, release build. p50 per iteration and allocations per iteration:
+
+| Workload | | swift-cbor | SwiftCBOR | PotentCBOR |
+| --- | --- | --- | --- | --- |
+| 1 mdoc | decode | 21.2 µs / 241 | 62.2 µs / 670 | 67.3 µs / 837 |
+| 1 mdoc | encode | 1.2 µs / 2 | 4.1 µs / 51 | 4.2 µs / 10 |
+| 2 records | decode | 409.6 µs / 1784 | 1675.3 µs / 16772 | 1835.0 µs / 20369 |
+| 2 records | encode | 158.8 µs / 2 | 699.9 µs / 8078 | 647.7 µs / 18 |
+| 3a integers | decode | 47.6 µs / 1 | 759.3 µs / 10007 | 1382.4 µs / 10015 |
+| 3a integers | encode | 95.0 µs / 2 | 153.5 µs / 22 | 474.4 µs / 18 |
+| 3b doubles | decode | 56.8 µs / 1 | 762.9 µs / 10007 | 1434.6 µs / 10015 |
+| 3b doubles | encode | 67.1 µs / 2 | 173.7 µs / 23 | 457.5 µs / 19 |
+| 4a 1 MiB bytes | decode | 13.8 µs / 2 | 14.0 µs / 4 | 14.1 µs / 4 |
+| 4a 1 MiB bytes | encode | 13.8 µs / 2 | 14.0 µs / 2 | 14.0 µs / 4 |
+| 4b 1,000 x 1 KiB | decode | 97.2 µs / 2001 | 163.6 µs / 2004 | 259.8 µs / 3012 |
+| 4b 1,000 x 1 KiB | encode | 38.9 µs / 2 | 57.4 µs / 22 | 84.7 µs / 21 |
+| 5 COSE maps | decode | 278.8 µs / 2663 | 1330.2 µs / 17659 | 1225.7 µs / 19029 |
+| 5 COSE maps | encode | 207.1 µs / 2000 | 344.3 µs / 3134 | 584.7 µs / 5057 |
+| geometric mean | | 52.4 µs | 153.1 µs | 214.8 µs |
+| allocations, total | | 8,705 | 68,455 | 68,428 |
+
+- The 1 MiB rows are bound by copying the bytes, so the three libraries tie.
+- SwiftCBOR is run with `rejectDuplicateMapKeys`, as this package always rejects them. Its maps have no order, so its plain encoding turns key sorting off. PotentCBOR runs with its defaults.
+- Runs on a busy laptop differ by a few percent; the three sweeps' ranges are in the `samples.tsv` that `run.sh` prints the path of.
+- Peak resident memory is the process peak, which includes generating the workload, so it differs little between libraries. `run.sh` prints it, and the bytes allocated per iteration.
 
 ## Platforms
 
