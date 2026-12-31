@@ -248,6 +248,32 @@
       }
     }
 
+    @Test func decoderErrorsAndUnusualKeysCarryThePath() throws {
+      func path(_ type: (some CommonDeserializable).Type, _ bytes: [UInt8]) -> String? {
+        do {
+          _ = try CBORDeserializer().deserialize(type, from: Data(bytes))
+          Issue.record("expected a failure")
+          return nil
+        } catch {
+          return error.structurePath?.description
+        }
+      }
+      let address: [UInt8] = [0x67] + Array("address".utf8)
+      let badCity = address + [0xA2, 0x64] + Array("city".utf8) + [0x62, 0xC3, 0x28, 0x63] + Array("zip".utf8) + [0x01]
+      #expect(path(Wrapper2.self, [0xA1] + badCity) == "address.city")
+      let chunkedKeys = address + [0xA2, 0x7F, 0x64] + Array("city".utf8) + [0xFF, 0x61, 0x78, 0x7F, 0x63] + Array("zip".utf8) + [0xFF, 0x64] + Array("oops".utf8)
+      #expect(path(Wrapper2.self, [0xA1] + chunkedKeys) == "address.zip")
+      #expect(path([String: Int].self, [0xA1, 0x7F, 0x61, 0x61, 0xFF, 0x61, 0x78]) == "a")
+      #expect(path([Int: Int].self, [0xA1, 0x20, 0x61, 0x78]) == StructurePath([.integerKey(-1)]).description)
+    }
+
+    @Test func float16RoundsDoublesOnce() throws {
+      let justAboveHalfAnUlp: [UInt8] = [0xFB, 0x3F, 0xF0, 0x02, 0, 0, 0, 0, 0x01]
+      #expect(try CBORDeserializer().deserialize(Float16.self, from: Data(justAboveHalfAnUlp)) == 1.0009765625)
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Float16.self, from: Data([0xFA, 0x47, 0x80, 0, 0])) }
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Float16.self, from: Data([0xFA, 0x33, 0x00, 0, 0])) }
+    }
+
     @Test func serializedItemCountMismatchesAreErrors() {
       #expect(throws: SerializationError.self) {
         _ = try CBORSerializer().serialize(Short())

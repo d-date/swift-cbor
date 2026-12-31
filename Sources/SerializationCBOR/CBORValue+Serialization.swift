@@ -87,7 +87,7 @@
         do throws(CBORError) {
           try map.append(key, value)
         } catch {
-          throw DeserializationError(error)
+          throw DeserializationError(error, at: deserializer.structurePath)
         }
       }
       return .map(map)
