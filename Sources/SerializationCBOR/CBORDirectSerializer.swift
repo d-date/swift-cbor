@@ -13,10 +13,36 @@
       case key(start: Int, end: Int)
     }
 
-    @usableFromInline var bytes = GrowableSerializationBytes()
-    @usableFromInline var frames: [Frame] = []
+    @usableFromInline
+    struct State: ~Copyable {
+      var bytes = GrowableSerializationBytes()
+      var frames: [Frame] = []
+    }
 
-    @usableFromInline init() {}
+    /// Behind a pointer, because a stored property of a class is checked for overlapping access on every
+    /// use, which was a third of the time of writing a document.
+    @usableFromInline let state: UnsafeMutablePointer<State>
+
+    @usableFromInline var bytes: GrowableSerializationBytes {
+      @inline(__always) _read { yield state.pointee.bytes }
+      @inline(__always) _modify { yield &state.pointee.bytes }
+    }
+
+    @usableFromInline var frames: [Frame] {
+      @inline(__always) _read { yield state.pointee.frames }
+      @inline(__always) _modify { yield &state.pointee.frames }
+    }
+
+    @usableFromInline
+    init() {
+      state = .allocate(capacity: 1)
+      state.initialize(to: State())
+    }
+
+    deinit {
+      state.deinitialize(count: 1)
+      state.deallocate()
+    }
 
     /// Everything written, with an empty map in place of a document that wrote nothing.
     @usableFromInline
