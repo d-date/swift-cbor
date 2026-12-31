@@ -184,6 +184,7 @@ private struct CBORValueDecoder {
     return map
   }
 
+  @inline(__always)
   private mutating func argument(_ info: UInt8) throws(CBORError) -> UInt64 {
     switch info {
     case 0...23: UInt64(info)
@@ -196,6 +197,7 @@ private struct CBORValueDecoder {
     }
   }
 
+  @inline(__always)
   private mutating func readBigEndian(byteCount: Int) throws(CBORError) -> UInt64 {
     guard byteCount <= data.count - offset else { throw .insufficientData }
     let value: UInt64
