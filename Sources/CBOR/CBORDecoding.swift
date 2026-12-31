@@ -174,7 +174,6 @@ package struct CBORValueDecoder {
 
   /// Every nesting level could otherwise reserve for all the bytes left, so
   /// 64 levels over a few megabytes would ask for gigabytes up front.
-  /// ponytail: fixed cap; larger containers grow by appending past it.
   private static var reservationLimit: Int { 16_384 }
 
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
