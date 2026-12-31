@@ -4,7 +4,7 @@ Encode and decode CBOR (RFC 8949) as a typed value instead of `Any`.
 
 ## Overview
 
-``CBORValue`` holds one CBOR data item. Build one with literals, encode it with ``CBORValue/encoded``, and decode bytes with ``CBORValue/init(decoding:)``:
+``CBORValue`` holds one CBOR data item. Build one with literals, encode it with ``CBORValue/encoded``, and decode bytes with ``CBORValue/init(decoding:options:)``:
 
 ```swift
 import CBOR
@@ -30,6 +30,7 @@ decoded.mapValue?[1]?.intValue  // 2
 - ``CBORValue``
 - ``CBORMap``
 - ``CBORSimpleValue``
+- ``CBORRawItem``
 
 ### Decoding
 
