@@ -277,8 +277,12 @@ package struct CBORValueDecoder {
   }
 
   /// Throws unless `bytes` is valid UTF-8, building a string only for text that is not ASCII.
-  package func validateText(_ bytes: UnsafeRawBufferPointer) throws(CBORError) {
-    if bytes.contains(where: { $0 >= 0x80 }) { _ = try string(bytes) }
+  /// Returns whether the text is ASCII.
+  @discardableResult
+  package func validateText(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> Bool {
+    guard bytes.contains(where: { $0 >= 0x80 }) else { return true }
+    _ = try string(bytes)
+    return false
   }
 
   private func string(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> String {
