@@ -77,6 +77,19 @@ The `SerializationCBOR` module makes CBOR a [swift-serialization](https://github
 
 swift-serialization requires iOS and macOS 27, above this package's floor, so the trait only links it on Linux, Windows, Android and WASI. On Apple platforms the module builds empty.
 
+```swift
+import Serialization
+import SerializationCBOR
+
+@CommonSerializable @CommonDeserializable
+struct Point { let x: Int; let y: Int }
+
+let data = try CBOREncoder().serializeToData(Point(x: 1, y: -2))
+let point = try CBORDecoder().deserialize(Point.self, from: data)
+```
+
+Structs are maps with text keys, bytes are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading goes through `CBORValue(decoding:)`, so it applies the same checks. Tags and simple values only pass through `CBOREncoder.serialize(_: CBORValue)` and `CBORDecoder.deserialize(CBORValue.self, from:)`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
