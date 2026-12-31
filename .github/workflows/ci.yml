@@ -32,6 +32,36 @@ jobs:
       - name: Test with the Serialization trait
         run: swift test --traits Serialization
 
+  fuzz:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    env:
+      SWIFT_BACKTRACE: enable=no
+      ASAN_OPTIONS: allocator_may_return_null=1:detect_leaks=1:handle_abort=1:symbolize=1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: tryswift/setup-swift@v1.3.0
+        with:
+          swift-version: "6.4.4"
+      - name: Build
+        run: |
+          swift build --product FuzzCBOR --sanitize fuzzer --sanitize address \
+            --scratch-path "$RUNNER_TEMP/build" -Xswiftc -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
+      - name: Fuzz
+        run: |
+          mkdir -p "$RUNNER_TEMP/corpus" "$RUNNER_TEMP/crashes"
+          "$RUNNER_TEMP/build/debug/FuzzCBOR" -max_total_time=60 \
+            -rss_limit_mb=2048 -timeout=10 -close_fd_mask=1 -print_final_stats=1 \
+            -artifact_prefix="$RUNNER_TEMP/crashes/" "$RUNNER_TEMP/corpus" Fuzz/Corpus/FuzzCBOR
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crashes
+          path: ${{ runner.temp }}/crashes
+          if-no-files-found: ignore
+          retention-days: 14
+
   format:
     timeout-minutes: 10
     runs-on: ubuntu-24.04
