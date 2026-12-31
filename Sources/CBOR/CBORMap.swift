@@ -56,7 +56,15 @@ public struct CBORMap: Hashable, Sendable, Sequence {
 
   private func position(of key: CBORValue) -> Int? {
     if let positions { return positions[key] }
-    return entries.firstIndex { $0.key == key }
+    switch key {
+    case .array, .map, .tagged:
+      // Comparing nested keys walks them at every level; a hash rules most out first.
+      // ponytail: rehashes each scanned key; cache hashes per entry if composite keys get common.
+      let hash = key.hashValue
+      return entries.firstIndex { $0.key.hashValue == hash && $0.key == key }
+    default:
+      return entries.firstIndex { $0.key == key }
+    }
   }
 
   public mutating func append(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {

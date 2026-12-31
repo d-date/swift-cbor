@@ -159,12 +159,17 @@ private struct CBORValueDecoder {
     // towards an attacker-chosen count.
     guard count <= data.count - offset else { throw .insufficientData }
     var elements: [CBORValue] = []
-    elements.reserveCapacity(count)
+    elements.reserveCapacity(Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
       elements.append(try decode())
     }
     return elements
   }
+
+  /// Every nesting level could otherwise reserve for all the bytes left, so
+  /// 64 levels over a few megabytes would ask for gigabytes up front.
+  /// ponytail: fixed cap; larger containers grow by appending past it.
+  private static var reservationLimit: Int { 16_384 }
 
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
     guard let count = try length(info) else {
@@ -176,7 +181,7 @@ private struct CBORValueDecoder {
     }
     // An entry is a key and a value, at least two bytes.
     guard count <= (data.count - offset) / 2 else { throw .insufficientData }
-    var map = CBORMap(minimumCapacity: count)
+    var map = CBORMap(minimumCapacity: Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
       let key = try decode()
       try map.appendUnchecked(key, try decode())
