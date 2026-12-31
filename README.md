@@ -88,6 +88,8 @@ The `SerializationCBOR` module makes CBOR a [swift-serialization](https://github
 .package(url: "https://github.com/d-date/swift-cbor.git", from: "1.0.0", traits: ["Serialization"])
 ```
 
+A minor release can change `SerializationCBOR`, as [Source stability](#source-stability) says. To take only patch releases, depend on `.upToNextMinor(from: "1.0.0")` instead.
+
 swift-serialization requires iOS and macOS 27, above this package's floor, so the trait only links it on Linux, Windows, Android and WASI. On Apple platforms the module builds empty.
 
 ```swift
