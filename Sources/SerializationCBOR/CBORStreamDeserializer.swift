@@ -439,10 +439,11 @@
       /// ponytail: a linear scan is quicker for few keys; this is the point where hashing wins.
       private static var indexThreshold: Int { 16 }
 
+      /// Seeded per process, so a sender cannot choose keys that share a slot.
       private static func hash(_ bytes: UnsafeRawBufferPointer) -> Int {
-        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-        for byte in bytes { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3 }
-        return Int(truncatingIfNeeded: hash ^ hash >> 32)
+        var hasher = Hasher()
+        hasher.combine(bytes: bytes)
+        return hasher.finalize()
       }
 
       init(reader: UnsafeMutablePointer<CBORReader>, remaining: Int) {

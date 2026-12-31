@@ -100,9 +100,9 @@ p50 per call and allocations per call, on an Apple M3 Max, macOS 27.3, Swift 6.4
 | mdoc-like struct tree | write | 8.0 µs / 50 | 120.4 µs / 49 | 135.9 µs / 1631 | 154.1 µs / 888 | 56.0 µs / 234 |
 | 1,000 records | read | 597.5 µs / 2993 | 682.5 µs / 4001 | 36143.1 µs / 225765 | 8335.4 µs / 57523 | 1675.3 µs / 7408 |
 | 1,000 records | write | 238.5 µs / 1031 | 475.4 µs / 1027 | 5939.2 µs / 69028 | 6623.2 µs / 37547 | 1935.4 µs / 8015 |
-| 100-entry dictionary | read | 18.6 µs / 8 | 9.5 µs / 8 | 710.7 µs / 4078 | 142.5 µs / 772 | 57.2 µs / 338 |
+| 100-entry dictionary | read | 20.3 µs / 8 | 9.5 µs / 8 | 710.7 µs / 4078 | 142.5 µs / 772 | 57.2 µs / 338 |
 | 100-entry dictionary | write | 4.6 µs / 21 | 4.8 µs / 15 | 87.1 µs / 855 | 159.2 µs / 580 | 46.5 µs / 222 |
-| geometric mean | | 33.6 µs | 75.4 µs | 1188.8 µs | 569.2 µs | 186.3 µs |
+| geometric mean | | 34.1 µs | 75.4 µs | 1188.8 µs | 569.2 µs | 186.3 µs |
 | allocations, total | | 4,191 | 5,228 | 308,030 | 98,631 | 16,679 |
 
 - SerializationJSON reads the 100-entry dictionary faster. The gap is probably the per-key UTF-8 and duplicate-key checks that this reader makes and that JSON parsing here does not; it is not measured separately.

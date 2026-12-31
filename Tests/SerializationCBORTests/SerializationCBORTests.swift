@@ -240,6 +240,9 @@
       #expect(throws: SerializationError.self) {
         _ = try CBORSerializer().serialize(Short())
       }
+      #expect(throws: SerializationError.self) {
+        _ = try CBORSerializer().serialize(KeyWithoutValue())
+      }
     }
 
     @Test func rootThatWritesNothingIsAnEmptyMap() throws {
@@ -268,6 +271,14 @@
       var array = try serializer.beginArray(elementCount: 2)
       try array.serialize(1)
       try array.finish()
+    }
+  }
+
+  struct KeyWithoutValue: CommonSerializable {
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      var map = try serializer.beginDictionary(pairCount: nil)
+      try map.keySerializer().serialize("a")
+      try map.finish()
     }
   }
 

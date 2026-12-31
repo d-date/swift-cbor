@@ -315,6 +315,7 @@
       public var structurePath: StructurePath { output.path }
 
       private mutating func beginEntry() throws(SerializationError) {
+        if awaitingValue { throw .custom("keySerializer() was not followed by valueSerializer()", at: output.path) }
         settle()
         if declared >= 0 && written >= declared {
           throw .custom("More than the declared \(declared) entries", at: output.path)
@@ -338,7 +339,7 @@
       }
 
       public mutating func valueSerializer() throws(SerializationError) -> CBORDirectSerializer {
-        precondition(awaitingValue, "valueSerializer() must follow keySerializer()")
+        guard awaitingValue else { throw .custom("valueSerializer() must follow keySerializer()", at: output.path) }
         awaitingValue = false
         settle()
         pendingSlot = output.bytes.count
@@ -354,6 +355,7 @@
       }
 
       public consuming func finish() throws(SerializationError) {
+        if awaitingValue { throw .custom("keySerializer() was not followed by valueSerializer()", at: output.path) }
         settle()
         if declared < 0 {
           output.bytes.append(0xFF)
