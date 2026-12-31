@@ -23,7 +23,8 @@ extension CBORValue {
   /// that keeps the value, and the keys of every map sorted by the bytewise
   /// lexicographic order of their own deterministic encodings.
   ///
-  /// Throws if a `.raw` item is not itself in this form.
+  /// Throws if a `.raw` item is not itself in this form, or does not decode
+  /// under the default ``CBORDecodingOptions``.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var failure: CBORError?
     let size = size(deterministic: true)
@@ -77,7 +78,7 @@ extension CBORValue {
     case .float(let value):
       deterministic ? (Self.halfBits(of: value) == nil ? 5 : 3) : 5
     case .double(let value):
-      if deterministic, case let narrow = Float(value), Double(narrow).bitPattern == value.bitPattern {
+      if deterministic, let narrow = Self.single(exactly: value) {
         Self.halfBits(of: narrow) == nil ? 5 : 3
       } else {
         9
@@ -147,7 +148,7 @@ extension CBORValue {
       if !deterministic {
         output.append(0xFB)
         output.appendBigEndian(value.bitPattern)
-      } else if case let narrow = Float(value), Double(narrow).bitPattern == value.bitPattern {
+      } else if let narrow = Self.single(exactly: value) {
         Self.writeShortest(narrow, to: &output)
       } else {
         output.append(0xFB)
@@ -209,6 +210,20 @@ extension CBORValue {
     } else {
       writeSingle(value, to: &output)
     }
+  }
+
+  /// The binary32 with exactly the value of `value` (NaN payload included), or
+  /// `nil` if there is none. A NaN is narrowed by its bits, because converting
+  /// a signaling NaN through `Float(_:)` quiets it.
+  private static func single(exactly value: Double) -> Float? {
+    guard value.isNaN else {
+      let narrow = Float(value)
+      return Double(narrow).bitPattern == value.bitPattern ? narrow : nil
+    }
+    let bits = value.bitPattern
+    guard bits & 0x1FFF_FFFF == 0 else { return nil }
+    let sign = UInt32(bits >> 63) << 31
+    return Float(bitPattern: sign | 0x7F80_0000 | UInt32(truncatingIfNeeded: bits >> 29) & 0x7F_FFFF)
   }
 
   /// The binary16 with exactly the value of `value` (NaN payload included), or

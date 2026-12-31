@@ -14,12 +14,11 @@ public func fuzzCBOR(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
     preconditionFailure("Re-encoding \(bytes as NSData) did not decode to the same value")
   }
 
-  if let deterministic = try? value.deterministicEncoding() {
-    guard let again = try? CBORValue(decoding: deterministic),
-      (try? again.deterministicEncoding()) == deterministic
-    else {
-      preconditionFailure("Deterministic encoding of \(bytes as NSData) is not stable")
-    }
+  guard let deterministic = try? value.deterministicEncoding(),
+    let again = try? CBORValue(decoding: deterministic), again == value,
+    (try? again.deterministicEncoding()) == deterministic
+  else {
+    preconditionFailure("Deterministic encoding of \(bytes as NSData) does not round-trip")
   }
   return 0
 }
