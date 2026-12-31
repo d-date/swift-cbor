@@ -1,11 +1,7 @@
 import Benchmark
 import CBOR
 
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
-#endif
+import Foundation
 
 /// What every library must read out of a workload: the bytes, the number of items in the tree,
 /// and what a decode returns. A library that disagrees is not decoding the same data.
