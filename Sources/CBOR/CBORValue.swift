@@ -24,6 +24,11 @@
 /// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
 /// Equal values can differ on the wire; compare ``encoded`` to tell them
 /// apart.
+///
+/// An integer literal is an `Int64`, so the integers of major types 0 and 1
+/// beyond its range, up to `2^64 - 1` and down to `-2^64`, are written with
+/// ``unsigned(_:)`` and ``negative(_:)`` or a typed integer; see
+/// ``init(integerLiteral:)``.
 @frozen
 public enum CBORValue: Sendable {
   /// Major type 0: a non-negative integer.
@@ -144,6 +149,18 @@ extension CBORValue {
 
 extension CBORValue: ExpressibleByIntegerLiteral {
   /// The integer as `.unsigned` or `.negative`, as ``init(_:)`` makes it.
+  ///
+  /// The literal is an `Int64`, so one outside `Int64.min...Int64.max` does
+  /// not compile, and neither does `CBORValue(18446744073709551615)`, which
+  /// Swift reads as that literal. Write such integers with a case or with a
+  /// typed value given to ``init(_:)``:
+  ///
+  /// ```swift
+  /// let largest: CBORValue = .unsigned(18_446_744_073_709_551_615)  // 2^64 - 1
+  /// let smallest: CBORValue = .negative(UInt64.max)  // -2^64, as -1 - n
+  /// let belowInt64: CBORValue = .negative(9_223_372_036_854_775_808)  // -2^63 - 1
+  /// let typed = CBORValue(18_446_744_073_709_551_615 as UInt64)
+  /// ```
   public init(integerLiteral value: Int64) {
     self.init(value)
   }

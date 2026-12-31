@@ -120,9 +120,15 @@ extension CBORValue {
   /// except ``CBORError/notDeterministic`` and ``CBORError/unsupportedMapKey``,
   /// which only encoding and building values throw.
   ///
-  /// The caller bounds the size of `bytes`: the decoded value takes a small
-  /// multiple of the input in memory, and ``CBORDecodingOptions/maxDepth``
-  /// bounds only its depth.
+  /// The caller bounds the size of `bytes`: ``CBORDecodingOptions/maxDepth``
+  /// bounds only the depth, and the decoded value can take up to about 110
+  /// times the input in memory, as measured on a 64-bit Apple platform. Each
+  /// item is a 24-byte ``CBORValue``, so an array of one-byte integers takes
+  /// about 24 times its input; each tag and each array or map that is not
+  /// empty adds a heap allocation, and a map of more than eight entries adds
+  /// an index of its keys. A map of nine one-byte keys and values, the
+  /// smallest that is indexed, takes 96 times its input, and 110 times with
+  /// indefinite length, as its entries grow by doubling while they are read.
   @inlinable
   public init(
     decoding bytes: some ContiguousBytes,

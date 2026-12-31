@@ -1,5 +1,9 @@
 # Security policy
 
+## Supported versions
+
+Security fixes ship in patch releases of the latest 1.x minor release. 0.x releases are not supported.
+
 ## Reporting a vulnerability
 
 Report a vulnerability privately through [a GitHub security advisory](https://github.com/d-date/swift-cbor/security/advisories/new). Do not open a public issue for it.
