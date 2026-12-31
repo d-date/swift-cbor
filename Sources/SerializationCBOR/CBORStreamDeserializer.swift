@@ -36,6 +36,8 @@
 
     init(buffer: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
       decoder = CBORValueDecoder(data: buffer, options: options)
+      frames.reserveCapacity(8)
+      seen.reserveCapacity(32)
     }
 
     var path: StructurePath {
