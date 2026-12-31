@@ -9,10 +9,11 @@ extension CBORValue {
   /// entries in the order the map holds them, `.float` in 4 bytes and
   /// `.double` in 8.
   public var encoded: Data {
-    var output = Data()
-    // Only the deterministic mode throws.
-    try! write(to: &output, deterministic: false)
-    return output
+    Self.makeData(size: size(deterministic: false)) { base in
+      var writer = CBORWriter(base)
+      // Only the deterministic mode throws.
+      try! write(to: &writer, deterministic: false)
+    }
   }
 
   /// The item in Core Deterministic Encoding (RFC 8949 §4.2.1): shortest
@@ -22,44 +23,103 @@ extension CBORValue {
   ///
   /// Throws if a `.raw` item is not itself in this form.
   public func deterministicEncoding() throws(CBORError) -> Data {
-    var output = Data()
-    try write(to: &output, deterministic: true)
+    var failure: CBORError?
+    let output = Self.makeData(size: size(deterministic: true)) { base in
+      var writer = CBORWriter(base)
+      do throws(CBORError) {
+        try write(to: &writer, deterministic: true)
+      } catch {
+        failure = error
+      }
+    }
+    if let failure { throw failure }
     return output
   }
 
-  private func write(to output: inout Data, deterministic: Bool) throws(CBORError) {
+  /// `Data` of `size` bytes that `fill` writes completely. Past a page the
+  /// bytes are not zeroed first, which `Data(count:)` would do.
+  private static func makeData(size: Int, fill: (UnsafeMutablePointer<UInt8>) -> Void) -> Data {
+    guard size >= 4096 else {
+      var output = Data(count: size)
+      output.withUnsafeMutableBytes { fill($0.baseAddress!.assumingMemoryBound(to: UInt8.self)) }
+      return output
+    }
+    let base = UnsafeMutablePointer<UInt8>.allocate(capacity: size)
+    fill(base)
+    return Data(bytesNoCopy: base, count: size, deallocator: .custom { pointer, _ in pointer.deallocate() })
+  }
+
+  /// The number of bytes `write` produces.
+  private func size(deterministic: Bool) -> Int {
+    switch self {
+    case .unsigned(let value), .negative(let value):
+      Self.headSize(value)
+    case .bytes(let value):
+      Self.headSize(UInt64(value.count)) + value.count
+    case .text(let value):
+      Self.headSize(UInt64(value.utf8.count)) + value.utf8.count
+    case .array(let elements):
+      elements.reduce(Self.headSize(UInt64(elements.count))) { $0 + $1.size(deterministic: deterministic) }
+    case .map(let map):
+      map.reduce(Self.headSize(UInt64(map.count))) {
+        $0 + $1.key.size(deterministic: deterministic) + $1.value.size(deterministic: deterministic)
+      }
+    case .tagged(let tag, let value):
+      Self.headSize(tag) + value.size(deterministic: deterministic)
+    case .simple(let value):
+      Self.headSize(UInt64(value.rawValue))
+    case .bool, .null, .undefined:
+      1
+    case .float(let value):
+      deterministic ? (Self.halfBits(of: value) == nil ? 5 : 3) : 5
+    case .double(let value):
+      if deterministic, case let narrow = Float(value), Double(narrow).bitPattern == value.bitPattern {
+        Self.halfBits(of: narrow) == nil ? 5 : 3
+      } else {
+        9
+      }
+    case .raw(let value):
+      value.count
+    }
+  }
+
+  private static func headSize(_ argument: UInt64) -> Int {
+    if argument < 24 {
+      1
+    } else if argument <= UInt8.max {
+      2
+    } else if argument <= UInt16.max {
+      3
+    } else if argument <= UInt32.max {
+      5
+    } else {
+      9
+    }
+  }
+
+  private func write(to output: inout CBORWriter, deterministic: Bool) throws(CBORError) {
     switch self {
     case .unsigned(let value):
-      Self.writeHead(majorType: 0, argument: value, to: &output)
+      output.writeHead(majorType: 0, argument: value)
     case .negative(let n):
-      Self.writeHead(majorType: 1, argument: n, to: &output)
+      output.writeHead(majorType: 1, argument: n)
     case .bytes(let value):
-      Self.writeHead(majorType: 2, argument: UInt64(value.count), to: &output)
-      output.append(value)
+      output.writeHead(majorType: 2, argument: UInt64(value.count))
+      value.withUnsafeBytes { output.copy($0) }
     case .text(let value):
-      let utf8 = Data(value.utf8)
-      Self.writeHead(majorType: 3, argument: UInt64(utf8.count), to: &output)
-      output.append(utf8)
+      output.writeHead(majorType: 3, argument: UInt64(value.utf8.count))
+      if value.utf8.withContiguousStorageIfAvailable({ output.copy(UnsafeRawBufferPointer($0)) }) == nil {
+        for byte in value.utf8 { output.append(byte) }
+      }
     case .array(let elements):
-      Self.writeHead(majorType: 4, argument: UInt64(elements.count), to: &output)
+      output.writeHead(majorType: 4, argument: UInt64(elements.count))
       for element in elements {
         try element.write(to: &output, deterministic: deterministic)
       }
     case .map(let map):
-      Self.writeHead(majorType: 5, argument: UInt64(map.count), to: &output)
+      output.writeHead(majorType: 5, argument: UInt64(map.count))
       if deterministic {
-        var pairs: [(key: Data, entry: Data)] = []
-        for entry in map {
-          var key = Data()
-          try entry.key.write(to: &key, deterministic: true)
-          var encoded = key
-          try entry.value.write(to: &encoded, deterministic: true)
-          pairs.append((key, encoded))
-        }
-        pairs.sort { $0.key.lexicographicallyPrecedes($1.key) }
-        for pair in pairs {
-          output.append(pair.entry)
-        }
+        try Self.writeSorted(map, to: &output)
       } else {
         for entry in map {
           try entry.key.write(to: &output, deterministic: false)
@@ -67,10 +127,10 @@ extension CBORValue {
         }
       }
     case .tagged(let tag, let value):
-      Self.writeHead(majorType: 6, argument: tag, to: &output)
+      output.writeHead(majorType: 6, argument: tag)
       try value.write(to: &output, deterministic: deterministic)
     case .simple(let value):
-      Self.writeHead(majorType: 7, argument: UInt64(value.rawValue), to: &output)
+      output.writeHead(majorType: 7, argument: UInt64(value.rawValue))
     case .bool(let value):
       output.append(value ? 0xF5 : 0xF4)
     case .null:
@@ -82,12 +142,12 @@ extension CBORValue {
     case .double(let value):
       if !deterministic {
         output.append(0xFB)
-        Self.append(value.bitPattern, to: &output)
+        output.appendBigEndian(value.bitPattern)
       } else if case let narrow = Float(value), Double(narrow).bitPattern == value.bitPattern {
         Self.writeShortest(narrow, to: &output)
       } else {
         output.append(0xFB)
-        Self.append(value.bitPattern, to: &output)
+        output.appendBigEndian(value.bitPattern)
       }
     case .raw(let value):
       if deterministic {
@@ -96,19 +156,52 @@ extension CBORValue {
           throw .invalidFormat("Raw item is not in deterministic encoding")
         }
       }
-      output.append(value)
+      value.withUnsafeBytes { output.copy($0) }
     }
   }
 
-  private static func writeSingle(_ value: Float, to output: inout Data) {
-    output.append(0xFA)
-    append(value.bitPattern, to: &output)
+  /// Writes the entries of `map` with their keys in bytewise order of the
+  /// keys' encodings: written as they come, then moved if they are out of order.
+  private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
+    let start = output.offset
+    var spans: [(key: Range<Int>, entry: Range<Int>)] = []
+    spans.reserveCapacity(map.count)
+    for entry in map {
+      let begin = output.offset
+      try entry.key.write(to: &output, deterministic: true)
+      let keyEnd = output.offset
+      try entry.value.write(to: &output, deterministic: true)
+      spans.append((begin..<keyEnd, begin..<output.offset))
+    }
+    let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
+    func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+      let common = min(a.count, b.count)
+      for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
+        return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+      }
+      return a.count < b.count
+    }
+    guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
+    let sorted = spans.sorted { precedes($0.key, $1.key) }
+    let original = [UInt8](bytes[start..<output.offset])
+    var cursor = start
+    for span in sorted {
+      let length = span.entry.count
+      let from = span.entry.lowerBound - start
+      original.withUnsafeBytes { output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: $0[from..<from + length])) }
+      cursor += length
+    }
   }
 
-  private static func writeShortest(_ value: Float, to output: inout Data) {
+  private static func writeSingle(_ value: Float, to output: inout CBORWriter) {
+    output.append(0xFA)
+    output.appendBigEndian(value.bitPattern)
+  }
+
+  private static func writeShortest(_ value: Float, to output: inout CBORWriter) {
     if let half = halfBits(of: value) {
       output.append(0xF9)
-      append(half, to: &output)
+      output.appendBigEndian(half)
     } else {
       writeSingle(value, to: &output)
     }
@@ -141,26 +234,53 @@ extension CBORValue {
       return sign | UInt16(significand >> shift)
     }
   }
+}
 
-  private static func append<T: FixedWidthInteger>(_ value: T, to output: inout Data) {
-    withUnsafeBytes(of: value.bigEndian) { output.append(contentsOf: $0) }
+/// Writes into a buffer that `size(deterministic:)` has sized exactly.
+private struct CBORWriter {
+  let base: UnsafeMutablePointer<UInt8>
+  var offset = 0
+
+  init(_ base: UnsafeMutablePointer<UInt8>) {
+    self.base = base
   }
 
-  private static func writeHead(majorType: UInt8, argument: UInt64, to output: inout Data) {
+  mutating func append(_ byte: UInt8) {
+    base[offset] = byte
+    offset += 1
+  }
+
+  mutating func appendBigEndian<T: FixedWidthInteger>(_ value: T) {
+    UnsafeMutableRawPointer(base + offset).storeBytes(of: value.bigEndian, as: T.self)
+    offset += MemoryLayout<T>.size
+  }
+
+  mutating func copy(_ bytes: UnsafeRawBufferPointer) {
+    copy(at: offset, bytes)
+    offset += bytes.count
+  }
+
+  func copy(at position: Int, _ bytes: UnsafeRawBufferPointer) {
+    guard let source = bytes.baseAddress else { return }
+    UnsafeMutableRawPointer(base + position).copyMemory(from: source, byteCount: bytes.count)
+  }
+
+  mutating func writeHead(majorType: UInt8, argument: UInt64) {
     let type = majorType << 5
     if argument < 24 {
-      output.append(type | UInt8(argument))
+      append(type | UInt8(argument))
     } else if argument <= UInt8.max {
-      output.append(contentsOf: [type | 24, UInt8(argument)])
+      append(type | 24)
+      append(UInt8(argument))
     } else if argument <= UInt16.max {
-      output.append(type | 25)
-      append(UInt16(argument), to: &output)
+      append(type | 25)
+      appendBigEndian(UInt16(argument))
     } else if argument <= UInt32.max {
-      output.append(type | 26)
-      append(UInt32(argument), to: &output)
+      append(type | 26)
+      appendBigEndian(UInt32(argument))
     } else {
-      output.append(type | 27)
-      append(argument, to: &output)
+      append(type | 27)
+      appendBigEndian(argument)
     }
   }
 }
