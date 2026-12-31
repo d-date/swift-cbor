@@ -1,0 +1,293 @@
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+public enum CBORError: Error {
+  case invalidFormat(String)
+  case unsupportedType(String)
+  case insufficientData
+  case invalidUTF8String
+}
+
+/// How strictly ``CBORValue/init(decoding:options:)`` reads its input.
+///
+/// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are
+/// the validity checks of §5.3: text strings must be valid UTF-8 and a map
+/// must not repeat a key.
+///
+/// The options narrow nothing else: half-precision floats, every tag and
+/// simple values 0–19 are still read. A protocol that forbids them checks the
+/// decoded value.
+public struct CBORDecodingOptions: Hashable, Sendable {
+  /// The deepest nesting accepted, counting the top-level item as 1.
+  ///
+  /// Decoding, comparing and releasing a value recurse once per level, and one
+  /// level of nesting costs the sender a single byte (`81 81 81 …`), so an
+  /// unbounded depth is a stack overflow on input of the attacker's choosing.
+  public var maxDepth: Int
+
+  /// Whether indefinite-length strings, arrays and maps (§3.2) are read.
+  /// Protocols that require deterministic encoding (§4.2.1) turn this off.
+  public var allowsIndefiniteLength: Bool
+
+  /// A depth that real documents stay far below (COSE, CWT and mdoc nest under
+  /// ten levels) and that a 512 KB thread stack, the size of a Dispatch worker
+  /// thread's, still decodes.
+  public static let defaultMaxDepth = 64
+
+  public init(maxDepth: Int = defaultMaxDepth, allowsIndefiniteLength: Bool = true) {
+    self.maxDepth = maxDepth
+    self.allowsIndefiniteLength = allowsIndefiniteLength
+  }
+}
+
+extension CBORValue {
+  /// Decodes `data` as exactly one CBOR item, with default options.
+  ///
+  /// Bytes left over after the item ends are an error rather than something to
+  /// ignore: a tail that one side drops and the other reads as a second item
+  /// is how "what was signed" and "what was displayed" come apart.
+  public init(decoding data: Data) throws(CBORError) {
+    try self.init(decoding: data, options: CBORDecodingOptions())
+  }
+
+  public init(decoding data: Data, options: CBORDecodingOptions) throws(CBORError) {
+    var decoder = CBORValueDecoder(data: data, options: options)
+    let value = try decoder.decode()
+    // `decoder.offset` is zero-based even when `data` is a slice, because the
+    // decoder re-bases in its initialiser.
+    guard decoder.offset == data.count else {
+      throw .invalidFormat(
+        "Trailing bytes after the top-level item: \(data.count - decoder.offset) unread"
+      )
+    }
+    self = value
+  }
+}
+
+private struct CBORValueDecoder {
+  let data: Data
+  let options: CBORDecodingOptions
+  /// Invariant: `0 <= offset && offset <= data.count`. Every advance is guarded
+  /// first, so `data.count - offset` never goes negative. Length checks are
+  /// written against it, because `offset + length <= data.count` overflows on
+  /// an attacker-chosen length near `Int.max`.
+  var offset = 0
+  private var depth = 0
+
+  init(data: Data, options: CBORDecodingOptions) {
+    // `Data` indices are absolute, so a slice starts at its own `startIndex`.
+    self.data = data.startIndex == 0 ? data : Data(data)
+    self.options = options
+  }
+
+  mutating func decode() throws(CBORError) -> CBORValue {
+    guard let value = try decodeOrBreak() else {
+      throw .invalidFormat("Break outside an indefinite-length item")
+    }
+    return value
+  }
+
+  /// The next item, or `nil` for the break stop code. Only the loops over an
+  /// indefinite-length array, map or string accept `nil`.
+  private mutating func decodeOrBreak() throws(CBORError) -> CBORValue? {
+    guard offset < data.count else { throw .insufficientData }
+    if data[offset] == 0xFF {
+      offset += 1
+      return nil
+    }
+    guard depth < options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+    depth += 1
+    defer { depth -= 1 }
+
+    let initialByte = data[offset]
+    offset += 1
+    let majorType = initialByte >> 5
+    let info = initialByte & 0x1F
+
+    switch majorType {
+    case 0:
+      return .unsigned(try argument(info))
+    case 1:
+      return .negative(try argument(info))
+    case 2:
+      return .bytes(try byteString(majorType: 2, info))
+    case 3:
+      return .text(try string(try byteString(majorType: 3, info)))
+    case 4:
+      return .array(try array(info))
+    case 5:
+      return .map(try map(info))
+    case 6:
+      let tag = try argument(info)
+      return .tagged(tag, try decode())
+    default:
+      return try simpleOrFloat(info)
+    }
+  }
+
+  private mutating func array(_ info: UInt8) throws(CBORError) -> [CBORValue] {
+    var elements: [CBORValue] = []
+    guard let count = try length(info) else {
+      while let element = try decodeOrBreak() {
+        elements.append(element)
+      }
+      return elements
+    }
+    // An element is at least one byte, so a count beyond the bytes that are
+    // left can never be met. Checking first keeps the loop from running
+    // towards an attacker-chosen count.
+    guard count <= data.count - offset else { throw .insufficientData }
+    for _ in 0..<count {
+      elements.append(try decode())
+    }
+    return elements
+  }
+
+  private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
+    var map = CBORMap()
+    guard let count = try length(info) else {
+      while let key = try decodeOrBreak() {
+        try map.append(key, try decode())
+      }
+      return map
+    }
+    // An entry is a key and a value, at least two bytes.
+    guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+    for _ in 0..<count {
+      let key = try decode()
+      try map.append(key, try decode())
+    }
+    return map
+  }
+
+  private mutating func argument(_ info: UInt8) throws(CBORError) -> UInt64 {
+    switch info {
+    case 0...23: UInt64(info)
+    case 24: try readBigEndian(byteCount: 1)
+    case 25: try readBigEndian(byteCount: 2)
+    case 26: try readBigEndian(byteCount: 4)
+    case 27: try readBigEndian(byteCount: 8)
+    case 28...30: throw .invalidFormat("Reserved additional information \(info)")
+    default: throw .invalidFormat("Additional information 31 is not valid here")
+    }
+  }
+
+  private mutating func readBigEndian(byteCount: Int) throws(CBORError) -> UInt64 {
+    guard byteCount <= data.count - offset else { throw .insufficientData }
+    var value: UInt64 = 0
+    for byte in data[offset..<offset + byteCount] {
+      value = value << 8 | UInt64(byte)
+    }
+    offset += byteCount
+    return value
+  }
+
+  /// The length of a string, array or map, or `nil` for indefinite length.
+  private mutating func length(_ info: UInt8) throws(CBORError) -> Int? {
+    if info == 31 {
+      guard options.allowsIndefiniteLength else {
+        throw .invalidFormat("Indefinite length is not accepted")
+      }
+      return nil
+    }
+    guard let length = Int(exactly: try argument(info)) else {
+      throw .invalidFormat("Length too large")
+    }
+    return length
+  }
+
+  private mutating func take(_ count: Int) throws(CBORError) -> Data {
+    guard count <= data.count - offset else { throw .insufficientData }
+    let result = data.subdata(in: offset..<offset + count)
+    offset += count
+    return result
+  }
+
+  /// The content of a byte or text string; for indefinite length, the chunks
+  /// (§3.2.3) joined. A text chunk is checked on its own, so a code point
+  /// cannot span two chunks.
+  private mutating func byteString(majorType: UInt8, _ info: UInt8) throws(CBORError) -> Data {
+    guard let count = try length(info) else {
+      var content = Data()
+      while offset < data.count, data[offset] != 0xFF {
+        let head = data[offset]
+        guard head >> 5 == majorType, head & 0x1F != 31 else {
+          throw .invalidFormat("Chunk of an indefinite-length string is not a definite string of its type")
+        }
+        offset += 1
+        guard let chunkCount = Int(exactly: try argument(head & 0x1F)) else {
+          throw .invalidFormat("Length too large")
+        }
+        let chunk = try take(chunkCount)
+        if majorType == 3 { _ = try string(chunk) }
+        content.append(chunk)
+      }
+      guard offset < data.count else { throw .insufficientData }
+      offset += 1
+      return content
+    }
+    return try take(count)
+  }
+
+  private func string(_ bytes: Data) throws(CBORError) -> String {
+    // Repair replaces every invalid sequence with U+FFFD, so the bytes survive
+    // the round trip only if they were valid. `String(data:encoding:)` is not
+    // used: it may drop a leading byte order mark.
+    let text = String(decoding: bytes, as: UTF8.self)
+    guard text.utf8.elementsEqual(bytes) else { throw .invalidUTF8String }
+    return text
+  }
+
+  private mutating func simpleOrFloat(_ info: UInt8) throws(CBORError) -> CBORValue {
+    switch info {
+    case 0...19:
+      return .simple(CBORSimpleValue(rawValue: info)!)
+    case 20:
+      return .bool(false)
+    case 21:
+      return .bool(true)
+    case 22:
+      return .null
+    case 23:
+      return .undefined
+    case 24:
+      guard offset < data.count else { throw .insufficientData }
+      let value = data[offset]
+      // §3.3: the two-byte form of 0...31 is a syntax error, not another
+      // spelling of the one-byte form.
+      guard value >= 32 else {
+        throw .invalidFormat("Simple value \(value) must use the one-byte form")
+      }
+      offset += 1
+      return .simple(CBORSimpleValue(rawValue: value)!)
+    case 25:
+      return .float(Self.float(halfBits: UInt16(try readBigEndian(byteCount: 2))))
+    case 26:
+      return .float(Float(bitPattern: UInt32(try readBigEndian(byteCount: 4))))
+    case 27:
+      return .double(Double(bitPattern: try readBigEndian(byteCount: 8)))
+    default:
+      throw .invalidFormat("Reserved additional information \(info)")
+    }
+  }
+
+  /// Appendix D. Every binary16 value is a binary32 value, so nothing rounds;
+  /// a NaN keeps its payload.
+  static func float(halfBits half: UInt16) -> Float {
+    let sign = UInt32(half >> 15) << 31
+    let exponent = UInt32(half >> 10) & 0x1F
+    let mantissa = UInt32(half) & 0x3FF
+    switch exponent {
+    case 0:
+      let magnitude = Float(mantissa) * 0x1p-24
+      return sign == 0 ? magnitude : -magnitude
+    case 31:
+      return Float(bitPattern: sign | 0x7F80_0000 | mantissa << 13)
+    default:
+      return Float(bitPattern: sign | (exponent + 112) << 23 | mantissa << 13)
+    }
+  }
+}

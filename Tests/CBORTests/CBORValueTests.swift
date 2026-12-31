@@ -26,11 +26,15 @@ import Testing
     #expect(CBORValue.bool(true).intValue == nil)
   }
 
-  @Test func aNegativeIntegerBelowInt64MinIsRefused() {
-    // -2^64, which CBOR can carry and this decoder has never accepted.
-    #expect(throws: CBORError.self) {
-      try CBORValue(decoding: Data([0x3B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]))
-    }
+  /// -2^64 is the last negative integer major type 1 can carry; it is not an
+  /// `Int64`, so only the accessors refuse it.
+  @Test func aNegativeIntegerBelowInt64MinIsKept() throws {
+    let encoded = Data([0x3B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
+    let value = try CBORValue(decoding: encoded)
+
+    #expect(value == .negative(UInt64.max))
+    #expect(value.int64Value == nil)
+    #expect(value.encoded == encoded)
   }
 
   // MARK: Maps
@@ -72,14 +76,20 @@ import Testing
     #expect(map.keys == ["data", "eReaderKey"])
   }
 
-  @Test(arguments: [
-    CBORValue.float(1), .double(1), .array([]), .map([:]), .tagged(24, .bytes(Data())), .simple(32), .undefined,
-    .raw(Data([0x01])),
-  ])
-  func aKeyThatIsNotAScalarIsRefused(key: CBORValue) {
+  @Test func aRawItemIsNotAKey() {
     var map = CBORMap()
-    #expect(throws: CBORError.self) { try map.append(key, 1) }
+    #expect(throws: CBORError.self) { try map.append(.raw(Data([0x01])), 1) }
     #expect(map.isEmpty)
+  }
+
+  @Test(arguments: [
+    CBORValue.float(1), .double(1), .array([1]), .map([1: 2]), .tagged(24, .bytes(Data())), .simple(32), .undefined, .null,
+  ])
+  func anyOtherValueIsAKey(key: CBORValue) throws {
+    var map = CBORMap()
+    try map.append(key, 1)
+    #expect(map[key] == 1)
+    #expect(throws: CBORError.self) { try map.append(key, 2) }
   }
 
   @Test func aRepeatedKeyIsRefused() {

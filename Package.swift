@@ -37,5 +37,7 @@ let package = Package(
       ]
     ),
     .testTarget(name: "CBORTests", dependencies: ["CBOR"]),
+    .executableTarget(name: "FuzzCBOR", dependencies: ["CBOR"]),
+    .testTarget(name: "FuzzCBORTests", dependencies: ["FuzzCBOR"]),
   ]
 )
