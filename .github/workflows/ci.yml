@@ -32,6 +32,21 @@ jobs:
       - name: Test with the Serialization trait
         run: swift test --traits Serialization
 
+  macos:
+    timeout-minutes: 30
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          swift --version
+          swift test
+      - name: Build for iOS, tvOS, watchOS and visionOS
+        run: |
+          for platform in iOS tvOS watchOS visionOS; do
+            xcodebuild build -quiet -scheme CBOR -destination "generic/platform=$platform"
+          done
+
   wasi:
     timeout-minutes: 30
     runs-on: ubuntu-24.04
@@ -93,6 +108,33 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lint
         run: swift format lint --strict --recursive Package.swift Sources Tests Benchmarks
+
+  api-breakage:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The API digester reports a case added to CBORError as a breakage, though CBORError is
+      # @nonexhaustive and a minor release may add one. Copy each such line from this job's log,
+      # such as "API breakage: enumelement CBORError.x has been added as a new enum case", into
+      # .github/api-breakage-allowlist.txt, and delete the file once the next release is tagged.
+      - name: Check the CBOR API against the newest release
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Releases are tagged bare, like 1.0.0. A "v" tag would sort above every bare one.
+          tag=$(git tag --list --sort=-v:refname | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+          case "$tag" in
+            "" | 0.*)
+              echo "The newest release is ${tag:-not tagged yet}. Releases before 1.0.0 promise no source stability, so there is no baseline to check against."
+              exit 0
+              ;;
+          esac
+          allowlist=.github/api-breakage-allowlist.txt
+          touch "$allowlist"
+          swift package diagnose-api-breaking-changes "$tag" --products CBOR --breakage-allowlist-path "$allowlist"
 
   windows:
     timeout-minutes: 40
