@@ -1,0 +1,34 @@
+# swift-cbor
+
+CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) for Swift, with a typed value instead of `Any`.
+
+```swift
+import CBOR
+
+let value: CBORValue = [1: 2, -1: 1, "name": "value"]
+let bytes = value.encoded
+let decoded = try CBORValue(decoding: bytes)
+decoded.mapValue?[1]?.intValue  // 2
+```
+
+- Maps keep their entries in the order they were decoded or built, and are encoded in that order.
+- Integers are major type 0 or 1 whatever Swift type they come from, so `map[1]` finds a decoded `1`.
+- Decoding throws `CBORError`; trailing bytes after the item are an error.
+
+## Platforms
+
+Swift 6.4. iOS 16, macOS 13, tvOS 16, watchOS 9 and visionOS 1; Linux, Windows, Android and WASI.
+
+## swift-serialization
+
+The `SerializationCBOR` module makes CBOR a [swift-serialization](https://github.com/swiftlang/swift-serialization) format. It is behind the `Serialization` trait and is off by default, so swift-serialization is not fetched unless you enable it:
+
+```swift
+.package(url: "https://github.com/d-date/swift-cbor.git", .upToNextMinor(from: "0.1.0"), traits: ["Serialization"])
+```
+
+swift-serialization requires iOS and macOS 27, above this package's floor, so the trait only links it on Linux, Windows, Android and WASI. On Apple platforms the module builds empty.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
