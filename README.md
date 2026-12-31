@@ -20,6 +20,19 @@ decoded.mapValue?[1]?.intValue  // 2
 - Decoding takes `Data`, `[UInt8]` or any `ContiguousBytes` and reads the bytes where they are.
 - Decoding throws `CBORError`; trailing bytes after the item are an error.
 
+## Installation
+
+Add the package to the dependencies in `Package.swift`, and the `CBOR` product to each target that uses it:
+
+```swift
+dependencies: [
+  .package(url: "https://github.com/d-date/swift-cbor.git", from: "1.0.0")
+],
+targets: [
+  .target(name: "MyTarget", dependencies: [.product(name: "CBOR", package: "swift-cbor")])
+]
+```
+
 ## Performance
 
 `Benchmarks/` is a separate package, so this package has no dependencies. It runs the same workloads through swift-cbor, [SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1 and [PotentCBOR](https://github.com/outfoxx/PotentCodables) 3.5.3, each through its own value tree: bytes to a tree, and a tree to bytes.
@@ -72,7 +85,7 @@ Swift 6.4. iOS 16, macOS 13, tvOS 16, watchOS 9 and visionOS 1; Linux, Windows, 
 The `SerializationCBOR` module makes CBOR a [swift-serialization](https://github.com/swiftlang/swift-serialization) format. It is behind the `Serialization` trait and is off by default, so swift-serialization is not fetched unless you enable it:
 
 ```swift
-.package(url: "https://github.com/d-date/swift-cbor.git", .upToNextMinor(from: "0.1.0"), traits: ["Serialization"])
+.package(url: "https://github.com/d-date/swift-cbor.git", from: "1.0.0", traits: ["Serialization"])
 ```
 
 swift-serialization requires iOS and macOS 27, above this package's floor, so the trait only links it on Linux, Windows, Android and WASI. On Apple platforms the module builds empty.
@@ -109,6 +122,22 @@ p50 per call and allocations per call, on an Apple M3 Max, macOS 27.3, Swift 6.4
 
 - SerializationJSON reads the 100-entry dictionary faster. The gap is probably the per-key UTF-8 and duplicate-key checks that this reader makes and that JSON parsing here does not; it is not measured separately.
 - The mdoc and record rows are bound by what the types themselves allocate: a `String` or `Data` that outgrows its inline storage takes a heap allocation per field.
+
+## Source stability
+
+swift-cbor follows [Semantic Versioning](https://semver.org). Code that uses the public API of the `CBOR` module keeps compiling until 2.0.
+
+The promise does not cover these parts:
+
+- The `SerializationCBOR` module and the `Serialization` trait. They follow swift-serialization, which is 0.x, so a minor release can change them until swift-serialization reaches 1.0.
+- The test, fuzz and benchmark targets.
+- Symbols whose names start with an underscore, and `@_spi` symbols.
+- The text of error descriptions.
+- The exact bytes that `encoded` writes, beyond what its documentation promises. `deterministicEncoding()` writes the bytes that RFC 8949 §4.2.1 fixes.
+
+A minor release can add cases to `CBORError`, so a `switch` over it needs an `@unknown default`. The cases of `CBORValue` stay the same for 1.x.
+
+A patch release never raises the Swift tools version or a minimum platform version. A minor release can, and its release notes say so.
 
 ## License
 
