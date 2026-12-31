@@ -46,6 +46,8 @@
       ("nested duplicate key", [0x81, 0xA2, 0x61, 0x61, 0x01, 0x61, 0x61, 0x02]),
       ("too deep", tooDeep),
       ("too deep in a tag", [UInt8](repeating: 0xC1, count: 64) + [0x01]),
+      ("too deep in arrays that count every byte left", (0..<64).flatMap { _ in [0x99, 0x40, 0x00] } + [UInt8](repeating: 0, count: 16_384)),
+      ("too deep in maps that count every byte left", (0..<64).flatMap { _ in [0xB9, 0x40, 0x00, 0x00] } + [UInt8](repeating: 0, count: 32_768)),
       ("length past the end", [0x5B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
       ("array count past the end", [0x9A, 0xFF, 0xFF, 0xFF, 0xFF]),
       ("simple value in the one-byte form", [0xF8, 0x10]),

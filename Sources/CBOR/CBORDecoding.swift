@@ -120,9 +120,18 @@ extension CBORValue {
   /// except ``CBORError/notDeterministic`` and ``CBORError/unsupportedMapKey``,
   /// which only encoding and building values throw.
   ///
-  /// The caller bounds the size of `bytes`: the decoded value takes a small
-  /// multiple of the input in memory, and ``CBORDecodingOptions/maxDepth``
-  /// bounds only its depth.
+  /// The caller bounds the size of `bytes`: ``CBORDecodingOptions/maxDepth``
+  /// bounds only the depth, and the decoded value can take up to about 110
+  /// times the input in memory, as measured on a 64-bit Apple platform. Each
+  /// item is a 24-byte ``CBORValue``, so an array of one-byte integers takes
+  /// about 24 times its input, and up to twice that when it grows past the
+  /// room reserved for it. Each tag and each array or map that is not empty
+  /// adds a heap allocation; a map of up to eight entries with an array, map
+  /// or tag as a key adds an array of its key hashes, and a map of more than
+  /// eight entries adds an index of its keys. A map of nine one-byte keys and
+  /// values, the smallest that is indexed, takes 96 times its input, and 110
+  /// times with indefinite length, as its entries grow by doubling while they
+  /// are read.
   @inlinable
   public init(
     decoding bytes: some ContiguousBytes,
@@ -167,11 +176,32 @@ package struct CBORValueDecoder {
   package var offset = 0
   /// The number of items open around the next one.
   package var depth = 0
+  /// What definite-length arrays and maps may still reserve before reading
+  /// their elements, in bytes of input: an element takes at least one byte and
+  /// a map entry two. It starts at the input's length, so input that decodes,
+  /// read once, never runs it out, and input that fails has reserved room for
+  /// at most one value per byte, however deep it nests. SerializationCBOR
+  /// reads a key that is not text twice, so it can run the budget out on valid
+  /// input; later containers then reserve less and grow as they read.
+  private var reservationBudget: Int
 
   package init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
     self.data = data
     self.options = options
+    reservationBudget = data.count
   }
+
+  /// How many of `count` elements of at least `bytes` bytes each a container
+  /// reserves before it reads them, taken from the budget.
+  package mutating func reservation(for count: Int, bytesEach bytes: Int) -> Int {
+    let reserved = Swift.min(count, Self.reservationLimit, reservationBudget / bytes)
+    reservationBudget -= reserved * bytes
+    return reserved
+  }
+
+  /// A long array or map reserves this many and grows from there as it reads,
+  /// so input that fails inside one has not reserved for all it counts.
+  private static var reservationLimit: Int { 16_384 }
 
   package mutating func decode() throws(CBORError) -> CBORValue {
     guard let value = try decodeOrBreak() else {
@@ -300,16 +330,12 @@ package struct CBORValueDecoder {
     // towards an attacker-chosen count.
     guard count <= data.count - offset else { throw .truncated }
     var elements: [CBORValue] = []
-    elements.reserveCapacity(Swift.min(count, Self.reservationLimit))
+    elements.reserveCapacity(reservation(for: count, bytesEach: 1))
     for _ in 0..<count {
       elements.append(try decode())
     }
     return elements
   }
-
-  /// Every nesting level could otherwise reserve for all the bytes left, so
-  /// 64 levels over a few megabytes would ask for gigabytes up front.
-  private static var reservationLimit: Int { 16_384 }
 
   private mutating func map(_ info: UInt8) throws(CBORError) -> CBORMap {
     guard let count = try length(info) else {
@@ -321,7 +347,7 @@ package struct CBORValueDecoder {
     }
     // An entry is a key and a value, at least two bytes.
     guard count <= (data.count - offset) / 2 else { throw .truncated }
-    var map = CBORMap(minimumCapacity: Swift.min(count, Self.reservationLimit))
+    var map = CBORMap(minimumCapacity: reservation(for: count, bytesEach: 2))
     for _ in 0..<count {
       let key = try decode()
       try map.appendUnchecked(key, try decode())

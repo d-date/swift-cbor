@@ -24,8 +24,21 @@ public struct CBORMap: Hashable, Sendable, Sequence {
 
   /// The entries in the order the map holds them.
   public private(set) var entries: [Entry] = []
-  /// Built once a map outgrows ``indexThreshold`` entries; a scan is faster below it.
-  private var positions: [CBORValue: Int]?
+  /// How ``subscript(_:)`` and ``append(_:_:)`` find a key.
+  private var lookup = Lookup.scan
+
+  private enum Lookup {
+    /// Up to ``indexThreshold`` keys, none of them an array, a map or a tag:
+    /// comparing them one by one is the fastest.
+    case scan
+    /// The hash of each key, in entry order, once an array, a map or a tag is
+    /// a key. Comparing such keys walks them at every level, so a hash rules
+    /// most out first; hashing one walks it too, so each hash is kept.
+    case hashes([Int])
+    /// The position of each key, once the map outgrows ``indexThreshold``
+    /// entries; a scan is faster below it.
+    case positions([CBORValue: Int])
+  }
 
   private static var indexThreshold: Int { 8 }
 
@@ -67,15 +80,15 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   private func position(of key: CBORValue) -> Int? {
-    if let positions { return positions[key] }
-    switch key {
-    case .array, .map, .tagged:
-      // Comparing nested keys walks them at every level; a hash rules most out first.
-      let hash = key.hashValue
-      return entries.firstIndex { $0.key.hashValue == hash && $0.key == key }
-    default:
-      return entries.firstIndex { $0.key == key }
+    switch lookup {
+    case .positions(let positions): positions[key]
+    case .hashes(let hashes): position(of: key, hash: key.hashValue, in: hashes)
+    case .scan: entries.firstIndex { $0.key == key }
     }
+  }
+
+  private func position(of key: CBORValue, hash: Int, in hashes: [Int]) -> Int? {
+    hashes.indices.first { hashes[$0] == hash && entries[$0].key == key }
   }
 
   /// Adds an entry after the others.
@@ -91,16 +104,39 @@ public struct CBORMap: Hashable, Sendable, Sequence {
 
   /// For keys that cannot hold a `.raw` item, such as the decoder's.
   mutating func appendUnchecked(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
-    guard position(of: key) == nil else {
-      throw .duplicateMapKey
+    // A case that changes its table first sets `lookup` to `.scan`, so that
+    // the table has one owner and is not copied.
+    switch lookup {
+    case .positions(var positions):
+      guard positions[key] == nil else { throw .duplicateMapKey }
+      lookup = .scan
+      positions[key] = entries.count
+      lookup = .positions(positions)
+    case .hashes(var hashes):
+      let hash = key.hashValue
+      guard position(of: key, hash: hash, in: hashes) == nil else { throw .duplicateMapKey }
+      lookup = .scan
+      hashes.append(hash)
+      lookup = .hashes(hashes)
+    case .scan:
+      // `firstIndex` borrows each entry; `contains(where:)` would copy it.
+      guard entries.firstIndex(where: { $0.key == key }) == nil else { throw .duplicateMapKey }
+      if key.isContainer {
+        // As much room as the entries have, up to the most hashes a map keeps:
+        // the decoder sizes the entries to the map's count, so one allocation
+        // holds them all.
+        var hashes: [Int] = []
+        hashes.reserveCapacity(Swift.min(entries.capacity, Self.indexThreshold))
+        for entry in entries { hashes.append(entry.key.hashValue) }
+        hashes.append(key.hashValue)
+        lookup = .hashes(hashes)
+      }
     }
     entries.append(Entry(key: key, value: value))
-    if positions != nil {
-      positions![key] = entries.count - 1
-    } else if entries.count > Self.indexThreshold {
+    if entries.count == Self.indexThreshold + 1 {
       var index = [CBORValue: Int](minimumCapacity: entries.count * 2)
       for (position, entry) in entries.enumerated() { index[entry.key] = position }
-      positions = index
+      lookup = .positions(index)
     }
   }
 
@@ -134,6 +170,13 @@ public struct CBORMap: Hashable, Sendable, Sequence {
 }
 
 extension CBORValue {
+  fileprivate var isContainer: Bool {
+    switch self {
+    case .array, .map, .tagged: true
+    default: false
+    }
+  }
+
   fileprivate var holdsRaw: Bool {
     switch self {
     case .raw: true

@@ -35,7 +35,7 @@ targets: [
 
 ## Performance
 
-`Benchmarks/` is a separate package, so this package has no dependencies. It runs the same workloads through swift-cbor, [SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1 and [PotentCBOR](https://github.com/outfoxx/PotentCodables) 3.5.3, each through its own value tree: bytes to a tree, and a tree to bytes.
+`Benchmarks/` is a separate package, so its dependencies stay out of this one, whose only dependency, swift-serialization, is fetched only with the `Serialization` trait. It runs the same workloads through swift-cbor, [SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1 and [PotentCBOR](https://github.com/outfoxx/PotentCodables) 3.5.3, each through its own value tree: bytes to a tree, and a tree to bytes.
 
 ```sh
 Benchmarks/run.sh              # every library, three sweeps, median of the sweeps
