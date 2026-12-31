@@ -77,6 +77,39 @@ The `SerializationCBOR` module makes CBOR a [swift-serialization](https://github
 
 swift-serialization requires iOS and macOS 27, above this package's floor, so the trait only links it on Linux, Windows, Android and WASI. On Apple platforms the module builds empty.
 
+```swift
+import Serialization
+import SerializationCBOR
+
+@CommonSerializable @CommonDeserializable
+struct Point { let x: Int; let y: Int }
+
+let data = try CBORSerializer().serializeToData(Point(x: 1, y: -2))
+let point = try CBORDeserializer().deserialize(Point.self, from: data)
+```
+
+Structs are maps with text keys, bytes (`serializeBytes`, `deserializeBytes`) are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading walks the input where it lies, without building a `CBORValue` tree or copying a `RawSpan`, and applies the checks of `CBORValue(decoding:)`: well-formedness, UTF-8, duplicate keys, the nesting limit, indefinite lengths only when the options allow them, and no trailing bytes. A struct field the type does not read is checked when its map finishes, without building its value. Tags and simple values only pass through `CBORSerializer.serialize(_: CBORValue)` and `CBORDeserializer.deserialize(CBORValue.self, from:)`.
+
+swift-serialization does not conform `Data` yet. Its Foundation conformances are to live in swift-foundation, so this module does not add them either. Until then, a client that reads or writes `Data` conforms it itself, as this package's tests do.
+
+### Performance
+
+p50 per call and allocations per call, on an Apple M3 Max, macOS 27.3, Swift 6.4.4, release build, median of three sweeps. The module links only off Apple platforms, so this was measured on macOS 27 through a local package that compiles the same sources with the `Serialization` trait's define; the harness is not part of this repository. Every library decodes to the same values, and every run counts errors (none occurred). SwiftCBOR and PotentCBOR read and write `Codable` twins of the same types, as does Foundation's `JSONEncoder`.
+
+| Workload | | SerializationCBOR | SerializationJSON | SwiftCBOR | PotentCBOR | Foundation JSON |
+| --- | --- | --- | --- | --- | --- | --- |
+| mdoc-like struct tree | read | 14.9 µs / 88 | 103.4 µs / 128 | 1562.6 µs / 6673 | 176.1 µs / 1321 | 86.6 µs / 462 |
+| mdoc-like struct tree | write | 8.0 µs / 50 | 120.4 µs / 49 | 135.9 µs / 1631 | 154.1 µs / 888 | 56.0 µs / 234 |
+| 1,000 records | read | 597.5 µs / 2993 | 682.5 µs / 4001 | 36143.1 µs / 225765 | 8335.4 µs / 57523 | 1675.3 µs / 7408 |
+| 1,000 records | write | 238.5 µs / 1031 | 475.4 µs / 1027 | 5939.2 µs / 69028 | 6623.2 µs / 37547 | 1935.4 µs / 8015 |
+| 100-entry dictionary | read | 20.3 µs / 8 | 9.5 µs / 8 | 710.7 µs / 4078 | 142.5 µs / 772 | 57.2 µs / 338 |
+| 100-entry dictionary | write | 4.6 µs / 21 | 4.8 µs / 15 | 87.1 µs / 855 | 159.2 µs / 580 | 46.5 µs / 222 |
+| geometric mean | | 34.1 µs | 75.4 µs | 1188.8 µs | 569.2 µs | 186.3 µs |
+| allocations, total | | 4,191 | 5,228 | 308,030 | 98,631 | 16,679 |
+
+- SerializationJSON reads the 100-entry dictionary faster. The gap is probably the per-key UTF-8 and duplicate-key checks that this reader makes and that JSON parsing here does not; it is not measured separately.
+- The mdoc and record rows are bound by what the types themselves allocate: a `String` or `Data` that outgrows its inline storage takes a heap allocation per field.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

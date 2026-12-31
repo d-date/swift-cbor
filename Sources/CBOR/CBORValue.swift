@@ -250,7 +250,7 @@ extension CBORSimpleValue: ExpressibleByIntegerLiteral {
 }
 
 /// Whether two buffers of the same length hold the same bytes.
-func equalBytes(_ a: UnsafeRawBufferPointer, _ b: UnsafeRawBufferPointer) -> Bool {
+package func equalBytes(_ a: UnsafeRawBufferPointer, _ b: UnsafeRawBufferPointer) -> Bool {
   guard let left = a.baseAddress, let right = b.baseAddress else { return a.count == b.count }
   var index = 0
   while index + 8 <= b.count {

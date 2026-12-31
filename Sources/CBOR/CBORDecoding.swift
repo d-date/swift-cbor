@@ -90,26 +90,94 @@ extension CBORValue {
   }
 }
 
-private struct CBORValueDecoder {
-  let data: UnsafeRawBufferPointer
-  let options: CBORDecodingOptions
+/// `package` so that SerializationCBOR reads items with the same routines.
+package struct CBORValueDecoder {
+  package let data: UnsafeRawBufferPointer
+  package let options: CBORDecodingOptions
   /// Invariant: `0 <= offset && offset <= data.count`. Every advance is guarded
   /// first, so `data.count - offset` never goes negative. Length checks are
   /// written against it, because `offset + length <= data.count` overflows on
   /// an attacker-chosen length near `Int.max`.
-  var offset = 0
-  private var depth = 0
+  package var offset = 0
+  /// The number of items open around the next one.
+  package var depth = 0
 
-  init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
+  package init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
     self.data = data
     self.options = options
   }
 
-  mutating func decode() throws(CBORError) -> CBORValue {
+  package mutating func decode() throws(CBORError) -> CBORValue {
     guard let value = try decodeOrBreak() else {
       throw .invalidFormat("Break outside an indefinite-length item")
     }
     return value
+  }
+
+  /// Reads the next item with every check `decode()` makes, building only the
+  /// keys of maps, which the duplicate check compares.
+  package mutating func skip() throws(CBORError) {
+    guard try skipOrBreak() else {
+      throw .invalidFormat("Break outside an indefinite-length item")
+    }
+  }
+
+  /// `skip()`, or `false` for the break stop code.
+  private mutating func skipOrBreak() throws(CBORError) -> Bool {
+    guard offset < data.count else { throw .insufficientData }
+    if data[offset] == 0xFF {
+      offset += 1
+      return false
+    }
+    guard depth < options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+    depth += 1
+    defer { depth -= 1 }
+
+    let initialByte = data[offset]
+    offset += 1
+    let majorType = initialByte >> 5
+    let info = initialByte & 0x1F
+
+    switch majorType {
+    case 0, 1:
+      _ = try argument(info)
+    case 2, 3:
+      guard let count = try length(info) else {
+        try forEachChunk(majorType: majorType) { _ in }
+        break
+      }
+      let content = try take(count)
+      if majorType == 3 { try validateText(content) }
+    case 4:
+      guard let count = try length(info) else {
+        while try skipOrBreak() {}
+        break
+      }
+      guard count <= data.count - offset else { throw .insufficientData }
+      for _ in 0..<count {
+        try skip()
+      }
+    case 5:
+      var keys = CBORMap()
+      guard let count = try length(info) else {
+        while let key = try decodeOrBreak() {
+          try keys.appendUnchecked(key, .null)
+          try skip()
+        }
+        break
+      }
+      guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+      for _ in 0..<count {
+        try keys.appendUnchecked(try decode(), .null)
+        try skip()
+      }
+    case 6:
+      _ = try argument(info)
+      try skip()
+    default:
+      _ = try simpleOrFloat(info)
+    }
+    return true
   }
 
   /// The next item, or `nil` for the break stop code. Only the loops over an
@@ -193,7 +261,7 @@ private struct CBORValueDecoder {
   }
 
   @inline(__always)
-  private mutating func argument(_ info: UInt8) throws(CBORError) -> UInt64 {
+  package mutating func argument(_ info: UInt8) throws(CBORError) -> UInt64 {
     switch info {
     case 0...23: UInt64(info)
     case 24: try readBigEndian(byteCount: 1)
@@ -220,7 +288,7 @@ private struct CBORValueDecoder {
   }
 
   /// The length of a string, array or map, or `nil` for indefinite length.
-  private mutating func length(_ info: UInt8) throws(CBORError) -> Int? {
+  package mutating func length(_ info: UInt8) throws(CBORError) -> Int? {
     if info == 31 {
       guard options.allowsIndefiniteLength else {
         throw .invalidFormat("Indefinite length is not accepted")
@@ -233,7 +301,7 @@ private struct CBORValueDecoder {
     return length
   }
 
-  private mutating func take(_ count: Int) throws(CBORError) -> UnsafeRawBufferPointer {
+  package mutating func take(_ count: Int) throws(CBORError) -> UnsafeRawBufferPointer {
     guard count <= data.count - offset else { throw .insufficientData }
     let result = UnsafeRawBufferPointer(rebasing: data[offset..<offset + count])
     offset += count
@@ -250,15 +318,23 @@ private struct CBORValueDecoder {
     return Data(try take(count))
   }
 
-  private mutating func textString(_ info: UInt8) throws(CBORError) -> String {
+  package mutating func textString(_ info: UInt8) throws(CBORError) -> String {
     guard let count = try length(info) else {
       return String(decoding: try chunks(majorType: 3), as: UTF8.self)
     }
     return try string(try take(count))
   }
 
-  private mutating func chunks(majorType: UInt8) throws(CBORError) -> Data {
+  package mutating func chunks(majorType: UInt8) throws(CBORError) -> Data {
     var content = Data()
+    try forEachChunk(majorType: majorType) { content.append(contentsOf: $0) }
+    return content
+  }
+
+  private mutating func forEachChunk(
+    majorType: UInt8,
+    _ body: (UnsafeRawBufferPointer) -> Void
+  ) throws(CBORError) {
     while offset < data.count, data[offset] != 0xFF {
       let head = data[offset]
       guard head >> 5 == majorType, head & 0x1F != 31 else {
@@ -269,12 +345,20 @@ private struct CBORValueDecoder {
         throw .invalidFormat("Length too large")
       }
       let chunk = try take(chunkCount)
-      if majorType == 3 { _ = try string(chunk) }
-      content.append(contentsOf: chunk)
+      if majorType == 3 { try validateText(chunk) }
+      body(chunk)
     }
     guard offset < data.count else { throw .insufficientData }
     offset += 1
-    return content
+  }
+
+  /// Throws unless `bytes` is valid UTF-8, building a string only for text that is not ASCII.
+  /// Returns whether the text is ASCII.
+  @discardableResult
+  package func validateText(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> Bool {
+    guard bytes.contains(where: { $0 >= 0x80 }) else { return true }
+    _ = try string(bytes)
+    return false
   }
 
   private func string(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> String {
@@ -324,7 +408,7 @@ private struct CBORValueDecoder {
 
   /// Appendix D. Every binary16 value is a binary32 value, so nothing rounds;
   /// a NaN keeps its payload.
-  static func float(halfBits half: UInt16) -> Float {
+  package static func float(halfBits half: UInt16) -> Float {
     let sign = UInt32(half >> 15) << 31
     let exponent = UInt32(half >> 10) & 0x1F
     let mantissa = UInt32(half) & 0x3FF
