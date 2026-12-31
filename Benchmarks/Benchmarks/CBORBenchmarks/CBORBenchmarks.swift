@@ -2,6 +2,7 @@ import Benchmark
 import CBOR
 
 import Foundation
+import Synchronization
 
 /// What every library must read out of a workload: the bytes, the number of items in the tree,
 /// and what a decode returns. A library that disagrees is not decoding the same data.
@@ -25,21 +26,16 @@ extension Workload {
   }
 }
 
-/// Work and error counts per benchmark, printed to stderr when the process ends so that a
-/// benchmark that does nothing, or fails, shows.
-final class Tally: @unchecked Sendable {
-  var runs = 0
-  var work = 0
-  var errors = 0
-}
+/// Work and error counts of one benchmark, printed to stderr once it has run so that a benchmark
+/// that does nothing, or fails, shows.
+final class Tally: Sendable {
+  let runs = Atomic(0)
+  let work = Atomic(0)
+  let errors = Atomic(0)
 
-nonisolated(unsafe) var tallies: [String: Tally] = [:]
-
-func report() {
-  for (name, tally) in tallies.sorted(by: { $0.key < $1.key }) where tally.runs + tally.errors > 0 {
-    FileHandle.standardError.write(
-      Data("work \(name) runs=\(tally.runs) sum=\(tally.work) errors=\(tally.errors)\n".utf8)
-    )
+  func report(_ name: String) {
+    let counts = "runs=\(runs.load(ordering: .relaxed)) sum=\(work.load(ordering: .relaxed)) errors=\(errors.load(ordering: .relaxed))"
+    FileHandle.standardError.write(Data("work \(name) \(counts)\n".utf8))
   }
 }
 
@@ -47,7 +43,7 @@ struct WrongLength: Error {}
 
 /// Builds a candidate on first use, inside the benchmark, so that listing benchmarks costs nothing
 /// and a process that runs one benchmark holds the data of that one workload only.
-final class Lazy<C: Candidate>: @unchecked Sendable {
+final class Lazy<C: Candidate> {
   let workload: Workload
   private var candidate: C?
   private var inputLength = 0
@@ -86,9 +82,8 @@ final class Lazy<C: Candidate>: @unchecked Sendable {
 
 let metrics: [BenchmarkMetric] = [.wallClock, .mallocCountTotal, .mallocBytesCount, .peakMemoryResident]
 
-func register(_ name: String, _ body: @escaping @Sendable () throws -> Int?) {
+func register(_ name: String, _ body: @escaping () throws -> Int?) {
   let tally = Tally()
-  tallies[name] = tally
   Benchmark(
     name,
     configuration: .init(
@@ -102,13 +97,15 @@ func register(_ name: String, _ body: @escaping @Sendable () throws -> Int?) {
     for _ in benchmark.scaledIterations {
       do {
         guard let result = try body() else { return }
-        tally.runs += 1
-        tally.work &+= result
+        tally.runs.wrappingAdd(1, ordering: .relaxed)
+        tally.work.wrappingAdd(result, ordering: .relaxed)
         blackHole(result)
       } catch {
-        tally.errors += 1
+        tally.errors.wrappingAdd(1, ordering: .relaxed)
       }
     }
+  } teardown: {
+    tally.report(name)
   }
 }
 
@@ -136,5 +133,4 @@ let benchmarks: @Sendable () -> Void = {
     registerAll(SwiftCBORCandidate.self, workload, deterministic: true, lookup: lookup)
     registerAll(PotentCandidate.self, workload, deterministic: true, lookup: lookup)
   }
-  atexit { report() }
 }
