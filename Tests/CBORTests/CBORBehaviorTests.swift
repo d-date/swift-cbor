@@ -207,6 +207,10 @@ import Testing
     (.double(.greatestFiniteMagnitude), "fb7fefffffffffffff"),
     (.double(Double(Float.leastNonzeroMagnitude)), "fa00000001"),
     (.float(Float(bitPattern: 0x7F80_0001)), "fa7f800001"),
+    (.double(Double(bitPattern: 0x7FF0_0400_0000_0000)), "f97c01"),
+    (.double(Double(bitPattern: 0xFFF0_0400_0000_0000)), "f9fc01"),
+    (.double(Double(bitPattern: 0x7FF0_0000_2000_0000)), "fa7f800001"),
+    (.double(Double(bitPattern: 0x7FF0_0000_0000_0001)), "fb7ff0000000000001"),
     (.float(.greatestFiniteMagnitude), "fa7f7fffff"),
   ]
 
@@ -240,10 +244,10 @@ import Testing
       #expect(decoded == value)
       #expect(decoded.encoded == encoded)
 
-      if let deterministic = try? value.deterministicEncoding() {
-        let again = try CBORValue(decoding: deterministic)
-        #expect(try again.deterministicEncoding() == deterministic)
-      }
+      let deterministic = try value.deterministicEncoding()
+      let again = try CBORValue(decoding: deterministic)
+      #expect(again == value)
+      #expect(try again.deterministicEncoding() == deterministic)
     }
   }
 

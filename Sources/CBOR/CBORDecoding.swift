@@ -16,6 +16,10 @@ public enum CBORError: Error {
 /// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are
 /// the validity checks of §5.3: text strings must be valid UTF-8 and a map
 /// must not repeat a key.
+///
+/// The options narrow nothing else: half-precision floats, every tag and
+/// simple values 0–19 are still read. A protocol that forbids them checks the
+/// decoded value.
 public struct CBORDecodingOptions: Hashable, Sendable {
   /// The deepest nesting accepted, counting the top-level item as 1.
   ///
