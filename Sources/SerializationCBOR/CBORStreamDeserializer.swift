@@ -349,8 +349,26 @@
 
     @_lifetime(copy self)
     public consuming func deserializeString<V: DeserializationStringVisitor & ~Copyable>(_ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
-      let text = try deserialize(String.self)
-      return try visitor.visitString(text)
+      let byte = try convert(reader) { () throws(CBORError) in try reader.pointee.head() }
+      guard byte >> 5 == 3 else { throw mismatch(expected: "text string") }
+      return try visitText(byte, visitor)
+    }
+
+    /// A definite text string is lent to the visitor from the input, which outlives the deserializer.
+    @_lifetime(copy self)
+    private func visitText<V: DeserializationStringVisitor & ~Copyable>(_ byte: UInt8, _ visitor: borrowing V) throws(DeserializationError) -> V.DeserializedValue {
+      reader.pointee.outstanding = false
+      reader.pointee.decoder.offset += 1
+      guard byte & 0x1F != 31 else {
+        return try visitor.visitString(try convert(reader) { () throws(CBORError) in try reader.pointee.decoder.textString(31) })
+      }
+      let text = try convert(reader) { () throws(CBORError) in
+        let count = try reader.pointee.decoder.length(byte & 0x1F)!
+        return try reader.pointee.decoder.take(count)
+      }
+      let ascii = try convert(reader) { () throws(CBORError) in try reader.pointee.decoder.validateText(text) }
+      let span = UTF8Span(unchecked: Span(_unsafeBytes: text), isKnownASCII: ascii)
+      return try visitor.visitBorrowedUTF8Bytes(_overrideLifetime(span, copying: self))
     }
 
     @_lifetime(copy self)
@@ -407,7 +425,7 @@
       case 2:
         return try visitBytes(byte, visitor)
       case 3:
-        return try visitor.visitString(try deserialize(String.self))
+        return try visitText(byte, visitor)
       case 4:
         var array = try beginArray()
         let result = try visitor.visit(deserializer: &array)

@@ -315,6 +315,38 @@
       }
     }
 
+    @Test func definiteTextIsLentFromTheInput() throws {
+      #expect(try CBORDeserializer().deserialize(LentText.self, from: Data([0x62, 0x61, 0x62])).borrowed)
+      #expect(try !CBORDeserializer().deserialize(LentText.self, from: Data([0x7F, 0x61, 0x61, 0xFF])).borrowed)
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(LentText.self, from: Data([0x62, 0xC3, 0x28])) }
+    }
+
+    @Test func emptyInputIsRefusedByEveryEntryPoint() {
+      let empty = Data()
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Int.self, from: empty) }
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(CBORValue.self, from: empty) }
+      #expect(throws: DeserializationError.self) {
+        try empty.withUnsafeBytes { try CBORDeserializer().deserialize(Int.self, from: RawSpan(_unsafeBytes: $0)) }
+      }
+      #expect(throws: DeserializationError.self) {
+        try empty.withUnsafeBytes { try CBORDeserializer().deserialize(CBORValue.self, from: RawSpan(_unsafeBytes: $0)) }
+      }
+    }
+
+    @Test func bytesWrittenInPiecesKeepToTheirCount() throws {
+      func write(_ declared: Int?, _ pieces: [[UInt8]]) throws -> [UInt8] {
+        Array(try CBORSerializer().serializeToData(Pieces(declared: declared, pieces: pieces)))
+      }
+      #expect(try write(3, [[1], [2, 3]]) == [0x43, 1, 2, 3])
+      #expect(try write(nil, [[1], [2, 3]]) == [0x43, 1, 2, 3])
+      #expect(try write(0, []) == [0x40])
+      #expect(try write(nil, []) == [0x40])
+      let long = [UInt8](repeating: 7, count: 24)
+      #expect(try write(nil, [Array(long[..<10]), Array(long[10...])]) == [0x58, 24] + long)
+      #expect(throws: SerializationError.self) { try write(2, [[1], [2, 3]]) }
+      #expect(throws: SerializationError.self) { try write(4, [[1], [2, 3]]) }
+    }
+
     @Test func definiteBytesAreLentFromTheInput() throws {
       #expect(try CBORDeserializer().deserialize(Lent.self, from: Data([0x42, 0x01, 0x02])).borrowed)
       #expect(try !CBORDeserializer().deserialize(Lent.self, from: Data([0x5F, 0x41, 0x01, 0xFF])).borrowed)
@@ -430,6 +462,41 @@
       try map.keySerializer().serialize("a")
       try Refuse().serialize(to: map.valueSerializer())
       try map.finish()
+    }
+  }
+
+  /// A byte string written in pieces, the first byte on its own and the rest as spans.
+  struct Pieces: CommonSerializable {
+    let declared: Int?
+    let pieces: [[UInt8]]
+
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      var bytes = try serializer.beginBytes(byteCount: declared)
+      for (index, piece) in pieces.enumerated() {
+        if index == 0 && piece.count == 1 {
+          try bytes.serialize(piece[0])
+        } else {
+          try bytes.serialize(piece.span.bytes)
+        }
+      }
+      try bytes.finish()
+    }
+  }
+
+  /// Whether the deserializer lent the text from its input.
+  struct LentText: CommonDeserializable {
+    let borrowed: Bool
+
+    private struct Visitor: DeserializationStringVisitor {
+      typealias DeserializedValue = Bool
+
+      func visitUTF8Bytes(_ buffer: UTF8Span) throws(DeserializationError) -> Bool { false }
+      func visitBorrowedUTF8Bytes(_ span: UTF8Span) throws(DeserializationError) -> Bool { true }
+      func visitString(_ string: String) throws(DeserializationError) -> Bool { false }
+    }
+
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> LentText {
+      LentText(borrowed: try deserializer.deserializeString(Visitor()))
     }
   }
 
