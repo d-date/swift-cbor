@@ -478,7 +478,6 @@
       /// Positions in `seen` (plus one) by hash of the key, once the map has more keys than a scan is quicker for.
       var table: [Int32] = []
 
-      /// ponytail: a linear scan is quicker for few keys; this is the point where hashing wins.
       private static var indexThreshold: Int { 16 }
 
       /// Seeded per process, so a sender cannot choose keys that share a slot.
