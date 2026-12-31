@@ -154,6 +154,58 @@ import Testing
 
   // MARK: Keys and equality
 
+  /// Arrays, maps and tags as keys, in maps of 6 to 12 entries: either side
+  /// of the size at which a map indexes its keys.
+  @Test func containerKeysAreFoundAndRepeatsRefused() throws {
+    let keys: [CBORValue] = [0, [1, 2], [1: [2]], "a", .tagged(1, .float(1.5)), .tagged(2, [3: 4])]
+    let entries = keys.enumerated().map { ($1, CBORValue($0)) } + (6..<12).map { ([CBORValue($0)], CBORValue($0)) }
+    for count in 6...entries.count {
+      let map = try CBORMap(entries.prefix(count))
+      #expect(map[[1, 2]] == 1)
+      #expect(map[[1: [2]]] == 2)
+      #expect(map["a"] == 3)
+      // Equal under §5.6.1, though written in another width.
+      #expect(map[.tagged(1, .double(1.5))] == 4)
+      #expect(map[[1, 3]] == nil)
+      #expect(map[.tagged(3, [3: 4])] == nil)
+
+      var appended = map
+      #expect(throws: CBORError.duplicateMapKey) { try appended.append(.tagged(1, .double(1.5)), 9) }
+      #expect(throws: CBORError.duplicateMapKey) { try appended.append([1: [2]], 9) }
+      #expect(appended == map)
+      try appended.append([1, 3], 9)
+      #expect(appended[[1, 3]] == 9)
+      #expect(appended[.tagged(2, [3: 4])] == 5)
+
+      let reversed = try CBORMap(entries.prefix(count).reversed())
+      #expect(reversed == map)
+      #expect(reversed.hashValue == map.hashValue)
+      let changed = try CBORMap(entries.prefix(count).map { ($0, $0 == [1, 2] ? 9 : $1) })
+      #expect(changed != map)
+    }
+  }
+
+  /// 62 maps of eight entries, each the first key of the next, beside seven
+  /// tag keys. A repeated tag key at any level is still refused.
+  @Test(arguments: [nil, 0, 61])
+  func mapsNestedAsKeysBesideTagKeys(repeatingAt level: Int?) throws {
+    var item: [UInt8] = [0x44, 1, 2, 3, 4]
+    for index in 0..<62 {
+      let tags: [UInt8] = [1, 2, 3, 4, 5, 6, index == level ? 6 : 7]
+      item = [0xA8] + item + [0x00] + tags.flatMap { [0xC0 | $0, 0x00, 0x00] }
+    }
+    let data = Data(item)
+    guard level == nil else {
+      #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: data) }
+      #expect(throws: CBORError.duplicateMapKey) { try CBORRawItem(data) }
+      return
+    }
+    let value = try CBORValue(decoding: data)
+    #expect(value.encoded == data)
+    #expect(try CBORValue(decoding: value.encoded) == value)
+    _ = try CBORRawItem(data)
+  }
+
   @Test func aNaNKeyIsFoundAgain() throws {
     let map: CBORMap = [.float(.nan): 1]
     #expect(map[.float(.nan)] == 1)
