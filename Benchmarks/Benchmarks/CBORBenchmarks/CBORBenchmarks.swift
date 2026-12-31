@@ -43,11 +43,14 @@ func report() {
   }
 }
 
+struct WrongLength: Error {}
+
 /// Builds a candidate on first use, inside the benchmark, so that listing benchmarks costs nothing
 /// and a process that runs one benchmark holds the data of that one workload only.
 final class Lazy<C: Candidate>: @unchecked Sendable {
   let workload: Workload
   private var candidate: C?
+  private var inputLength = 0
 
   init(_ workload: Workload) { self.workload = workload }
 
@@ -69,7 +72,15 @@ final class Lazy<C: Candidate>: @unchecked Sendable {
       exit(1)
     }
     candidate = built
+    inputLength = buffers.reduce(0) { $0 + $1.count }
     return built
+  }
+
+  /// `count` if it is the length of the workload's input. The fixtures are already in Core
+  /// Deterministic Encoding, so every library writes them back at that length in both modes.
+  func written(_ count: Int) throws -> Int {
+    guard count == inputLength else { throw WrongLength() }
+    return count
   }
 }
 
@@ -104,9 +115,11 @@ func register(_ name: String, _ body: @escaping @Sendable () throws -> Int?) {
 func registerAll<C: Candidate>(_ type: C.Type, _ workload: Workload, deterministic: Bool, lookup: Bool) {
   let lazy = Lazy<C>(workload)
   register("\(workload.name)/decode/\(C.name)") { try lazy.get().decode() }
-  register("\(workload.name)/encode/\(C.name)") { try lazy.get().encode() }
+  register("\(workload.name)/encode/\(C.name)") { try lazy.written(lazy.get().encode()) }
   if deterministic {
-    register("\(workload.name)/deterministic/\(C.name)") { try lazy.get().encodeDeterministic() }
+    register("\(workload.name)/deterministic/\(C.name)") {
+      try lazy.get().encodeDeterministic().map(lazy.written)
+    }
   }
   if lookup {
     register("\(workload.name)/lookup/\(C.name)") { lazy.get().lookup() }
