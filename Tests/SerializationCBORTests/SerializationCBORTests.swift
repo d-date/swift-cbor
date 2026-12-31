@@ -148,6 +148,14 @@
       #expect(try CBORDeserializer().deserialize(Float16.self, from: Data([0xF9, 0x3E, 0x00])) == 1.5)
     }
 
+    @Test func integersBecomeFloatsWithOneRounding() throws {
+      let minus2p53minus2: [UInt8] = [0x3B, 0x00, 0x20, 0, 0, 0, 0, 0, 0x01]
+      #expect(try CBORDeserializer().deserialize(Double.self, from: Data(minus2p53minus2)) == -9_007_199_254_740_994)
+      let twoP60: UInt64 = 0x1000_0010_0000_0001
+      let bytes: [UInt8] = [0x1B] + withUnsafeBytes(of: twoP60.bigEndian, Array.init)
+      #expect(try CBORDeserializer().deserialize(Float.self, from: Data(bytes)) == Float(twoP60))
+    }
+
     @Test func wideIntegersBecomeBignums() throws {
       let big = UInt128(UInt64.max) + 1
       let data = try CBORSerializer().serializeToData(big)
@@ -179,6 +187,10 @@
       #expect(try CBORDeserializer().deserialize(CBORValue.self, from: data) == value)
       let viaGeneric = try CBORDeserializer().deserialize(Wrapper.self, from: (["inner": value] as CBORValue).encoded)
       #expect(viaGeneric.inner == value)
+      for wide in [CBORValue.negative(UInt64(Int64.max) + 1), .negative(UInt64.max)] {
+        let wrapped = try CBORDeserializer().deserialize(Wrapper.self, from: (["inner": wide] as CBORValue).encoded)
+        #expect(wrapped.inner == wide)
+      }
     }
 
     @Test func tagsPassOnlyThroughTheCBORValueOverloads() throws {

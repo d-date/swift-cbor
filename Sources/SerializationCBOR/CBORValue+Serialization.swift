@@ -65,7 +65,7 @@
     func visitBytes(_ span: RawSpan) throws(DeserializationError) -> CBORValue { .bytes(Data(span)) }
 
     private func wide(_ integer: some BinaryInteger) throws(DeserializationError) -> CBORValue {
-      guard integer >= -(1 << 64) && integer <= UInt64.max else {
+      guard integer >= -(Int128(1) << 64) && integer <= UInt64.max else {
         throw .unsupportedType("integer beyond 64 bits")
       }
       return CBORValue(integer)

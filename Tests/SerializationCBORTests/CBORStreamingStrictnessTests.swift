@@ -144,13 +144,28 @@
       #expect(throws: DeserializationError.self) { try throughReader(Address.self, [UInt8](good.dropLast())) }
     }
 
+    @Test func valuesATypeNeverAsksForAreStillSkippedAndChecked() throws {
+      let maps: [UInt8] = [0x82, 0xA2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x02, 0xBF, 0x61, 0x63, 0x03, 0xFF]
+      #expect(try throughReader([KeysOnly].self, maps).map(\.keys) == [["a", "b"], ["c"]])
+      for bytes: [UInt8] in [[0xBF, 0x61, 0x61, 0xFF], [0xA1, 0x61, 0x61], [0xA1, 0x61, 0x61, 0x1C]] {
+        #expect(throws: CBORError.self) { try CBORValue(decoding: Data(bytes)) }
+        #expect(throws: DeserializationError.self) { try throughReader(KeysOnly.self, bytes) }
+      }
+    }
+
+    @Test func undefinedOnlyPassesThroughTheCBORValueOverload() throws {
+      #expect(try CBORDeserializer().deserialize(CBORValue.self, from: Data([0xF7])) == .undefined)
+      #expect(throws: DeserializationError.self) { try throughReader(CBORValue.self, [0xF7]) }
+      #expect(throws: DeserializationError.self) { try throughReader(CBORValue.self, [0x81, 0xF7]) }
+    }
+
     @Test func everyMutationOfADocumentGetsTheSameVerdict() throws {
       let documents: [[UInt8]] = [
         Array(try CBORSerializer().serializeToData(Fixture.person)),
         [0xBF, 0x61, 0x61, 0x9F, 0x01, 0x02, 0xFF, 0x61, 0x62, 0x7F, 0x61, 0x78, 0xFF, 0xFF],
         [0xA3, 0x01, 0x01, 0x61, 0x61, 0xF9, 0x3C, 0x00, 0x82, 0x01, 0x02, 0x9F, 0xFF],
       ]
-      let replacements: [UInt8] = [0x00, 0x01, 0x18, 0x1C, 0x1F, 0x41, 0x5F, 0x61, 0x7F, 0x80, 0x81, 0x9F, 0xA1, 0xBF, 0xC0, 0xC1, 0xF6, 0xFF]
+      let replacements: [UInt8] = [0x00, 0x01, 0x18, 0x1C, 0x1F, 0x41, 0x5F, 0x61, 0x7F, 0x80, 0x81, 0x9F, 0xA1, 0xBF, 0xC0, 0xC1, 0xF6, 0xF7, 0xFF]
       var cases = 0
       for document in documents {
         var inputs: [[UInt8]] = (0..<document.count).map { [UInt8](document.prefix($0)) }
@@ -178,11 +193,24 @@
 
     private static func carriesTagsOrSimpleValues(_ value: CBORValue) -> Bool {
       switch value {
-      case .tagged, .simple, .raw: true
+      case .tagged, .simple, .undefined, .raw: true
       case .array(let elements): elements.contains(where: carriesTagsOrSimpleValues)
       case .map(let map): map.contains { carriesTagsOrSimpleValues($0.key) || carriesTagsOrSimpleValues($0.value) }
       default: false
       }
+    }
+  }
+
+  /// Reads every key of a map and never asks for a value.
+  private struct KeysOnly: CommonDeserializable {
+    let keys: [String]
+
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> KeysOnly {
+      var fields = try deserializer.beginStruct()
+      var keys: [String] = []
+      while let key = try fields.nextKey() { keys.append(key) }
+      try fields.finish()
+      return KeysOnly(keys: keys)
     }
   }
 
