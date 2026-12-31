@@ -109,6 +109,26 @@ jobs:
       - name: Lint
         run: swift format lint --strict --recursive Package.swift Sources Tests Benchmarks
 
+  api-breakage:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the CBOR API against the newest release
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tag=$(git tag --list --sort=-v:refname | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/ { print; exit }')
+          case "$tag" in
+            "" | 0.*)
+              echo "The newest release is ${tag:-not tagged yet}. Releases before 1.0.0 promise no source stability, so there is no baseline to check against."
+              exit 0
+              ;;
+          esac
+          swift package diagnose-api-breaking-changes "$tag" --products CBOR
+
   windows:
     timeout-minutes: 40
     runs-on: windows-latest
