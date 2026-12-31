@@ -35,7 +35,7 @@ let package = Package(
           condition: .when(platforms: [.linux, .windows, .android, .wasi], traits: ["Serialization"])
         ),
       ],
-      swiftSettings: [.enableExperimentalFeature("Lifetimes")]
+      swiftSettings: [.enableExperimentalFeature("Lifetimes", .when(traits: ["Serialization"]))]
     ),
     .testTarget(name: "CBORTests", dependencies: ["CBOR"]),
     .testTarget(
@@ -49,7 +49,7 @@ let package = Package(
           condition: .when(platforms: [.linux, .windows, .android, .wasi], traits: ["Serialization"])
         ),
       ],
-      swiftSettings: [.enableExperimentalFeature("Lifetimes")]
+      swiftSettings: [.enableExperimentalFeature("Lifetimes", .when(traits: ["Serialization"]))]
     ),
     .executableTarget(name: "FuzzCBOR", dependencies: ["CBOR"]),
     .testTarget(name: "FuzzCBORTests", dependencies: ["FuzzCBOR"]),
