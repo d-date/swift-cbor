@@ -117,6 +117,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The API digester reports a case added to CBORError as a breakage, though CBORError is
+      # @nonexhaustive and a minor release may add one. Copy each such line from this job's log,
+      # such as "API breakage: enumelement CBORError.x has been added as a new enum case", into
+      # .github/api-breakage-allowlist.txt, and delete the file once the next release is tagged.
       - name: Check the CBOR API against the newest release
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -127,7 +131,9 @@ jobs:
               exit 0
               ;;
           esac
-          swift package diagnose-api-breaking-changes "$tag" --products CBOR
+          allowlist=.github/api-breakage-allowlist.txt
+          touch "$allowlist"
+          swift package diagnose-api-breaking-changes "$tag" --products CBOR --breakage-allowlist-path "$allowlist"
 
   windows:
     timeout-minutes: 40
