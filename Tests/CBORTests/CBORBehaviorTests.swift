@@ -4,6 +4,20 @@ import Testing
 @testable import CBOR
 
 @Suite struct CBORBehaviorTests {
+  // MARK: Input
+
+  @Test func anyContiguousBytesDecodeLikeData() throws {
+    let item = hex("a26161016162820203")
+    let expected = try CBORValue(decoding: item)
+    let padded = Data([0xFF, 0xFF]) + item + Data([0xEE])
+
+    #expect(try CBORValue(decoding: [UInt8](item)) == expected)
+    #expect(try CBORValue(decoding: padded[2..<(2 + item.count)]) == expected)
+    #expect(try item.withUnsafeBytes { try CBORValue(decoding: $0) } == expected)
+    #expect(throws: CBORError.self) { try CBORValue(decoding: padded[2...]) }
+    #expect(throws: CBORError.self) { try CBORValue(decoding: [UInt8]()) }
+  }
+
   // MARK: Options
 
   static let mdoc = CBORDecodingOptions(maxDepth: 32, allowsIndefiniteLength: false)

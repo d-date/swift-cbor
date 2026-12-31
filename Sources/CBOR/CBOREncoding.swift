@@ -9,10 +9,12 @@ extension CBORValue {
   /// entries in the order the map holds them, `.float` in 4 bytes and
   /// `.double` in 8.
   public var encoded: Data {
-    Self.makeData(size: size(deterministic: false)) { base in
+    let size = size(deterministic: false)
+    return Self.makeData(size: size) { base in
       var writer = CBORWriter(base)
       // Only the deterministic mode throws.
       try! write(to: &writer, deterministic: false)
+      precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
     }
   }
 
@@ -24,10 +26,12 @@ extension CBORValue {
   /// Throws if a `.raw` item is not itself in this form.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var failure: CBORError?
-    let output = Self.makeData(size: size(deterministic: true)) { base in
+    let size = size(deterministic: true)
+    let output = Self.makeData(size: size) { base in
       var writer = CBORWriter(base)
       do throws(CBORError) {
         try write(to: &writer, deterministic: true)
+        precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
       } catch {
         failure = error
       }
