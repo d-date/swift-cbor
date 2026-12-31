@@ -1,0 +1,277 @@
+#if Serialization && canImport(Serialization)
+  import CBOR
+  import Foundation
+  import Serialization
+  import SerializationCBOR
+  import Testing
+
+  extension Data: @retroactive CommonSerializable {
+    public func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      let bytes = [UInt8](self)
+      try serializer.serializeBytes(bytes.span.bytes)
+    }
+  }
+
+  private struct DataVisitor: DeserializationBytesVisitor {
+    typealias DeserializedValue = Data
+
+    func visitBytes(_ span: RawSpan) throws(DeserializationError) -> Data {
+      span.withUnsafeBytes { Data($0) }
+    }
+  }
+
+  extension Data: @retroactive CommonDeserializable {
+    public static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> Data {
+      try deserializer.deserializeBytes(DataVisitor())
+    }
+  }
+
+  @CommonSerializable
+  @CommonDeserializable
+  enum Shade: Equatable {
+    case dark
+    case rgb(r: UInt8, g: UInt8, b: UInt8)
+  }
+
+  @CommonSerializable
+  @CommonDeserializable
+  struct Address: Equatable {
+    let city: String
+    let zip: UInt16
+  }
+
+  @CommonSerializable
+  @CommonDeserializable
+  struct Person: Equatable {
+    let name: String
+    let age: Int8
+    let id: UInt64
+    let balance: Int64
+    let score: Double
+    let ratio: Float
+    let nickname: String?
+    let tags: [String]
+    let address: Address
+    let photo: Data
+    let shade: Shade
+  }
+
+  private let ann = Person(
+    name: "Ann",
+    age: -5,
+    id: UInt64.max,
+    balance: -1_000_000,
+    score: 1.5,
+    ratio: 0.25,
+    nickname: nil,
+    tags: ["a", "b"],
+    address: Address(city: "Tokyo", zip: 1000),
+    photo: Data([1, 2, 3]),
+    shade: .rgb(r: 1, g: 2, b: 3)
+  )
+
+  private let annValue: CBORValue = [
+    "name": "Ann",
+    "age": .negative(4),
+    "id": .unsigned(UInt64.max),
+    "balance": .negative(999_999),
+    "score": .double(1.5),
+    "ratio": .float(0.25),
+    "nickname": .null,
+    "tags": ["a", "b"],
+    "address": ["city": "Tokyo", "zip": 1000],
+    "photo": .bytes(Data([1, 2, 3])),
+    "shade": ["rgb": ["r": 1, "g": 2, "b": 3]],
+  ]
+
+  @Suite struct SerializationCBORTests {
+    @Test func structRoundTrips() throws {
+      let data = try CBOREncoder().serializeToData(ann)
+      #expect(try CBORDecoder().deserialize(Person.self, from: data) == ann)
+    }
+
+    @Test func structSerializesToTheExpectedMap() throws {
+      let data = try CBOREncoder().serializeToData(ann)
+      #expect(try CBORValue(decoding: data) == annValue)
+    }
+
+    @Test func builtValueDeserializesToTheStruct() throws {
+      let data = annValue.encoded
+      #expect(try CBORDecoder().deserialize(Person.self, from: data) == ann)
+    }
+
+    @Test func unknownFieldsAreSkipped() throws {
+      var value = annValue
+      var map = try #require(value.mapValue)
+      try map.append("extra", [1, [2]])
+      value = .map(map)
+      #expect(try CBORDecoder().deserialize(Person.self, from: value.encoded) == ann)
+    }
+
+    @Test func enumCasesAreOneEntryMaps() throws {
+      let dark = try CBOREncoder().serializeToData(Shade.dark)
+      #expect(try CBORValue(decoding: dark) == ["dark": [:]])
+      let rgb = try CBOREncoder().serializeToData(Shade.rgb(r: 9, g: 8, b: 7))
+      #expect(try CBORValue(decoding: rgb) == ["rgb": ["r": 9, "g": 8, "b": 7]])
+      #expect(try CBORDecoder().deserialize(Shade.self, from: rgb) == .rgb(r: 9, g: 8, b: 7))
+    }
+
+    @Test func optionalIsNullWhenAbsent() throws {
+      let none = try CBOREncoder().serializeToData(nil as Int?)
+      #expect(Array(none) == [0xF6])
+      #expect(try CBORDecoder().deserialize(Int?.self, from: none) == nil)
+      let some = try CBOREncoder().serializeToData(7 as Int?)
+      #expect(try CBORDecoder().deserialize(Int?.self, from: some) == 7)
+    }
+
+    @Test func integersUseTheShortestHead() throws {
+      let cases: [(any CommonSerializable, [UInt8])] = [
+        (0 as Int, [0x00]),
+        (23 as UInt8, [0x17]),
+        (24 as Int32, [0x18, 0x18]),
+        (256 as UInt16, [0x19, 0x01, 0x00]),
+        (65536 as Int, [0x1A, 0, 1, 0, 0]),
+        (UInt64(1) << 32, [0x1B, 0, 0, 0, 1, 0, 0, 0, 0]),
+        (-1 as Int8, [0x20]),
+        (-25 as Int64, [0x38, 0x18]),
+        (Int64.min, [0x3B, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
+      ]
+      for (value, expected) in cases {
+        #expect(Array(try encode(value)) == expected)
+      }
+    }
+
+    @Test func floatsKeepTheirWidth() throws {
+      #expect(Array(try CBOREncoder().serializeToData(1.5 as Double)) == [0xFB, 0x3F, 0xF8, 0, 0, 0, 0, 0, 0])
+      #expect(Array(try CBOREncoder().serializeToData(1.5 as Float)) == [0xFA, 0x3F, 0xC0, 0, 0])
+      #expect(Array(try CBOREncoder().serializeToData(1.5 as Float16)) == [0xF9, 0x3E, 0x00])
+      #expect(try CBORDecoder().deserialize(Float16.self, from: Data([0xF9, 0x3E, 0x00])) == 1.5)
+    }
+
+    @Test func wideIntegersBecomeBignums() throws {
+      let big = UInt128(UInt64.max) + 1
+      let data = try CBOREncoder().serializeToData(big)
+      #expect(Array(data) == [0xC2, 0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+      #expect(try CBORDecoder().deserialize(UInt128.self, from: data) == big)
+      let low = Int128.min
+      #expect(try CBORDecoder().deserialize(Int128.self, from: try CBOREncoder().serializeToData(low)) == low)
+      #expect(try CBORDecoder().deserialize(Int128.self, from: Data([0x20])) == -1)
+    }
+
+    @Test func dictionariesKeepNativeKeys() throws {
+      let dictionary = [1: "a", -2: "b"]
+      let data = try CBOREncoder().serializeToData(dictionary)
+      let value = try CBORValue(decoding: data)
+      #expect(value.mapValue?[1] == "a")
+      #expect(value.mapValue?[.negative(1)] == "b")
+      #expect(try CBORDecoder().deserialize([Int: String].self, from: data) == dictionary)
+    }
+
+    @Test func emptyContainersAndUnwrittenSlots() throws {
+      #expect(Array(try CBOREncoder().serializeToData([Int]())) == [0x80])
+      #expect(Array(try CBOREncoder().serializeToData([String: Int]())) == [0xA0])
+    }
+
+    @Test func cborValueRoundTripsThroughTheGenericPath() throws {
+      let value: CBORValue = ["a": [1, .negative(0), "x", .bytes(Data([1])), .null, true], 7: .double(2.5)]
+      let data = try CBOREncoder().serializeToData(value)
+      #expect(try CBORValue(decoding: data) == value)
+      #expect(try CBORDecoder().deserialize(CBORValue.self, from: data) == value)
+      let viaGeneric = try CBORDecoder().deserialize(Wrapper.self, from: (["inner": value] as CBORValue).encoded)
+      #expect(viaGeneric.inner == value)
+    }
+
+    @Test func tagsPassOnlyThroughTheCBORValueOverloads() throws {
+      let tagged = CBORValue.tagged(1, 1_700_000_000)
+      #expect(throws: SerializationError.self) { try CBOREncoder().serializeToData(tagged) }
+      let bytes = try CBOREncoder().serialize(tagged)
+      #expect(try CBORDecoder().deserialize(CBORValue.self, from: bytes.bytes.withUnsafeBytes { Data($0) }) == tagged)
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(Int.self, from: tagged.encoded) }
+    }
+
+    @Test func malformedInputIsRejected() {
+      let truncated = annValue.encoded.dropLast()
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(Person.self, from: Data(truncated)) }
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(Int.self, from: Data()) }
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(Int.self, from: Data([0x01, 0x02])) }
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(Int.self, from: Data([0x1C])) }
+    }
+
+    @Test func duplicateKeysAreRejected() {
+      let data = Data([0xA2, 0x61, 0x61, 0x01, 0x61, 0x61, 0x02])
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(CBORValue.self, from: data) }
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize([String: Int].self, from: data) }
+    }
+
+    @Test func invalidUTF8IsRejected() {
+      let data = Data([0x62, 0xC3, 0x28])
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize(String.self, from: data) }
+      let key = Data([0xA1, 0x61, 0xFF, 0x01])
+      #expect(throws: DeserializationError.self) { try CBORDecoder().deserialize([String: Int].self, from: key) }
+    }
+
+    @Test func indefiniteLengthFollowsTheOptions() throws {
+      let data = Data([0x9F, 0x01, 0x02, 0xFF])
+      #expect(try CBORDecoder().deserialize([Int].self, from: data) == [1, 2])
+      let strict = CBORDecoder(options: CBORDecodingOptions(allowsIndefiniteLength: false))
+      #expect(throws: DeserializationError.self) { try strict.deserialize([Int].self, from: data) }
+    }
+
+    @Test func wrongTypesAndRangesCarryThePath() throws {
+      var map = annValue.mapValue!
+      map = try CBORMap(map.entries.map { $0.key == "age" ? ($0.key, CBORValue.unsigned(200)) : ($0.key, $0.value) })
+      let data = CBORValue.map(map).encoded
+      do {
+        _ = try CBORDecoder().deserialize(Person.self, from: data)
+        Issue.record("expected a failure")
+      } catch {
+        #expect(error.structurePath?.description == "age")
+      }
+      let nested: CBORValue = ["address": ["city": "x", "zip": "oops"]]
+      do {
+        _ = try CBORDecoder().deserialize(Wrapper2.self, from: nested.encoded)
+        Issue.record("expected a failure")
+      } catch {
+        #expect(error.structurePath?.description == "address.zip")
+      }
+    }
+
+    @Test func serializedItemCountMismatchesAreErrors() {
+      #expect(throws: SerializationError.self) {
+        _ = try CBOREncoder().serialize(Short())
+      }
+    }
+
+    @Test func rootThatWritesNothingIsAnEmptyMap() throws {
+      #expect(Array(try CBOREncoder().serializeToData(Empty())) == [0xA0])
+    }
+
+    private func encode(_ value: any CommonSerializable) throws -> Data {
+      func go<T: CommonSerializable>(_ value: T) throws -> Data { try CBOREncoder().serializeToData(value) }
+      return try go(value)
+    }
+  }
+
+  @CommonSerializable
+  @CommonDeserializable
+  struct Wrapper {
+    let inner: CBORValue
+  }
+
+  @CommonDeserializable
+  struct Wrapper2 {
+    let address: Address
+  }
+
+  struct Short: CommonSerializable {
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {
+      var array = try serializer.beginArray(elementCount: 2)
+      try array.serialize(1)
+      try array.finish()
+    }
+  }
+
+  struct Empty: CommonSerializable {
+    func serialize(to serializer: consuming some CommonSerializer & ~Copyable & ~Escapable) throws(SerializationError) {}
+  }
+#endif
