@@ -6,8 +6,8 @@
 
 extension CBORValue {
   /// The item with definite lengths and the shortest argument encodings, map
-  /// entries in the order the map holds them, `.float` in 4 bytes and
-  /// `.double` in 8.
+  /// entries in the order the map holds them, `.float` in 4 bytes, `.double`
+  /// in 8 and `.raw` items as they are. O(n) in the encoded size.
   public var encoded: Data {
     let size = size(deterministic: false)
     return Self.makeData(size: size) { base in
@@ -21,10 +21,13 @@ extension CBORValue {
   /// The item in Core Deterministic Encoding (RFC 8949 §4.2.1): shortest
   /// arguments, floating-point numbers in the shortest of 2, 4 and 8 bytes
   /// that keeps the value, and the keys of every map sorted by the bytewise
-  /// lexicographic order of their own deterministic encodings.
+  /// lexicographic order of their own deterministic encodings. O(n) in the
+  /// encoded size, plus the sort of each map's keys.
   ///
-  /// Throws if a `.raw` item is not itself in this form, or does not decode
-  /// under the default ``CBORDecodingOptions``.
+  /// Throws ``CBORError/notDeterministic`` if a `.raw` item is not itself in
+  /// this form, and ``CBORError/nestingTooDeep`` if one nests deeper than
+  /// ``CBORDecodingOptions/defaultMaxDepth``, the depth it is read back at to
+  /// check it.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var failure: CBORError?
     let size = size(deterministic: true)
@@ -88,8 +91,8 @@ extension CBORValue {
       } else {
         9
       }
-    case .raw(let value):
-      value.count
+    case .raw(let item):
+      item.bytes.count
     }
   }
 
@@ -159,14 +162,13 @@ extension CBORValue {
         output.append(0xFB)
         output.appendBigEndian(value.bitPattern)
       }
-    case .raw(let value):
+    case .raw(let item):
       if deterministic {
-        let item = try CBORValue(decoding: value)
-        guard try item.deterministicEncoding() == value else {
-          throw .invalidFormat("Raw item is not in deterministic encoding")
+        guard try CBORValue(decoding: item.bytes).deterministicEncoding() == item.bytes else {
+          throw .notDeterministic
         }
       }
-      value.withUnsafeBytes { output.copy($0) }
+      item.bytes.withUnsafeBytes { output.copy($0) }
     }
   }
 

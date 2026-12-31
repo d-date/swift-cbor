@@ -6,6 +6,16 @@
 
 /// One CBOR data item (RFC 8949), as decoded or as built for encoding.
 ///
+/// The cases are fixed for every 1.x release, because RFC 8949's data model is
+/// closed: new kinds of data arrive as tags and simple values, which
+/// ``tagged(_:_:)`` and ``simple(_:)`` already carry. A `switch` over a value
+/// may therefore list every case without a `default`; `@frozen` keeps that true
+/// when the module is built for distribution (library evolution).
+///
+/// Decoding maps each item to the case of its major type. A half-precision
+/// float decodes to ``float(_:)``, which holds every binary16 value exactly;
+/// the decoder never yields ``raw(_:)``.
+///
 /// Equality and hashing are those of the generic data model (§5.6.1), so a
 /// map holds no two keys the RFC calls duplicates: `.float` and `.double`
 /// compare by number, so `.float(1) == .double(1)` and `0.0 == -0.0`, and a
@@ -14,25 +24,43 @@
 /// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
 /// Equal values can differ on the wire; compare ``encoded`` to tell them
 /// apart.
+@frozen
 public enum CBORValue: Sendable {
-  /// Major type 0.
+  /// Major type 0: a non-negative integer.
   case unsigned(UInt64)
   /// Major type 1: the integer `-1 - n`.
   case negative(UInt64)
+  /// Major type 2: a byte string, its chunks joined if it had indefinite length.
   case bytes(Data)
+  /// Major type 3: a text string, its chunks joined if it had indefinite length.
   case text(String)
+  /// Major type 4: an array.
   case array([CBORValue])
+  /// Major type 5: a map.
   case map(CBORMap)
+  /// Major type 6: the tag number and the item it tags.
   indirect case tagged(UInt64, CBORValue)
+  /// Major type 7: a simple value other than `false`, `true`, `null` and
+  /// `undefined`, which have cases of their own.
   case simple(CBORSimpleValue)
+  /// Simple values 20 (`false`) and 21 (`true`).
   case bool(Bool)
+  /// Simple value 22.
   case null
+  /// Simple value 23.
   case undefined
+  /// A half- or single-precision float. ``encoded`` writes it as a single,
+  /// 5 bytes with the initial byte; ``deterministicEncoding()`` as a half,
+  /// 3 bytes, when that keeps the value.
   case float(Float)
+  /// A double-precision float. ``encoded`` writes it as a double, 9 bytes
+  /// with the initial byte; ``deterministicEncoding()`` as the shortest of
+  /// half, single and double (3, 5 or 9 bytes) that keeps the value.
   case double(Double)
-  /// Bytes that are already one encoded item, written out as they are. The
-  /// decoder never yields this.
-  case raw(Data)
+  /// One item already encoded, written out as it is. It equals only a `.raw`
+  /// with the same bytes, outside §5.6.1; see ``CBORRawItem``. The decoder
+  /// never yields this.
+  case raw(CBORRawItem)
 }
 
 extension CBORValue {
@@ -43,11 +71,16 @@ extension CBORValue {
     self = value < 0 ? .negative(UInt64(value.magnitude - 1)) : .unsigned(UInt64(value))
   }
 
+  /// The integer of an `.unsigned`; `nil` for every other case, `.negative`
+  /// included.
   public var uint64Value: UInt64? {
     guard case .unsigned(let value) = self else { return nil }
     return value
   }
 
+  /// The integer of an `.unsigned` or `.negative` that fits in `Int64`; `nil`
+  /// for one that does not and for every other case, so `.double(1).int64Value`
+  /// is `nil`.
   public var int64Value: Int64? {
     switch self {
     case .unsigned(let value): Int64(exactly: value)
@@ -56,36 +89,46 @@ extension CBORValue {
     }
   }
 
+  /// The integer of an `.unsigned` or `.negative` that fits in `Int`; `nil`
+  /// for one that does not and for every other case, so `.double(1).intValue`
+  /// is `nil`.
   public var intValue: Int? {
     int64Value.flatMap { Int(exactly: $0) }
   }
 
+  /// The string of a `.text`; `nil` for every other case.
   public var textValue: String? {
     guard case .text(let value) = self else { return nil }
     return value
   }
 
+  /// The bytes of a `.bytes`; `nil` for every other case, `.raw` included.
   public var bytesValue: Data? {
     guard case .bytes(let value) = self else { return nil }
     return value
   }
 
+  /// The elements of an `.array`; `nil` for every other case.
   public var arrayValue: [CBORValue]? {
     guard case .array(let value) = self else { return nil }
     return value
   }
 
+  /// The map of a `.map`; `nil` for every other case.
   public var mapValue: CBORMap? {
     guard case .map(let value) = self else { return nil }
     return value
   }
 
+  /// The value of a `.bool`; `nil` for every other case, `.null` included.
   public var boolValue: Bool? {
     guard case .bool(let value) = self else { return nil }
     return value
   }
 
-  /// The content of the item if it carries `tag`.
+  /// The content of a `.tagged` that carries `tag`; `nil` for another tag and
+  /// for every other case. Only the outermost tag is read:
+  /// `.tagged(1, .tagged(2, 0)).taggedValue(2)` is `nil`.
   public func taggedValue(_ tag: UInt64) -> CBORValue? {
     guard case .tagged(tag, let value) = self else { return nil }
     return value
@@ -100,37 +143,44 @@ extension CBORValue {
 }
 
 extension CBORValue: ExpressibleByIntegerLiteral {
+  /// The integer as `.unsigned` or `.negative`, as ``init(_:)`` makes it.
   public init(integerLiteral value: Int64) {
     self.init(value)
   }
 }
 
 extension CBORValue: ExpressibleByStringLiteral {
+  /// A `.text`.
   public init(stringLiteral value: String) {
     self = .text(value)
   }
 }
 
 extension CBORValue: ExpressibleByBooleanLiteral {
+  /// A `.bool`.
   public init(booleanLiteral value: Bool) {
     self = .bool(value)
   }
 }
 
 extension CBORValue: ExpressibleByArrayLiteral {
+  /// An `.array`.
   public init(arrayLiteral elements: CBORValue...) {
     self = .array(elements)
   }
 }
 
 extension CBORValue: ExpressibleByDictionaryLiteral {
-  /// Entries keep the order they are written in.
+  /// A `.map` whose entries keep the order they are written in. Traps on a
+  /// duplicate key or a key that holds a `.raw` item, as a mistake in the
+  /// source.
   public init(dictionaryLiteral elements: (CBORValue, CBORValue)...) {
     self = .map(CBORMap(literal: elements))
   }
 }
 
 extension CBORValue: Hashable {
+  /// Equality of the generic data model (§5.6.1), as the type describes it.
   public static func == (lhs: CBORValue, rhs: CBORValue) -> Bool {
     switch (lhs, rhs) {
     case (.unsigned(let a), .unsigned(let b)): a == b
@@ -149,6 +199,7 @@ extension CBORValue: Hashable {
     }
   }
 
+  /// Hashes what ``==(_:_:)`` compares, so equal values hash alike.
   public func hash(into hasher: inout Hasher) {
     switch self {
     case .unsigned(let value):
@@ -232,8 +283,10 @@ extension CBORValue {
 /// ``CBORValue``: 0...19 and 32...255. 20...23 are `.bool`, `.null` and
 /// `.undefined`, and 24...31 cannot be encoded (RFC 8949 §3.3).
 public struct CBORSimpleValue: RawRepresentable, Hashable, Sendable {
+  /// The simple value's number: 0...19 or 32...255.
   public let rawValue: UInt8
 
+  /// The simple value numbered `rawValue`, or `nil` for 20...31.
   public init?(rawValue: UInt8) {
     guard !(20...31).contains(rawValue) else { return nil }
     self.rawValue = rawValue
@@ -241,11 +294,50 @@ public struct CBORSimpleValue: RawRepresentable, Hashable, Sendable {
 }
 
 extension CBORSimpleValue: ExpressibleByIntegerLiteral {
+  /// The simple value numbered `value`. Traps for 20...31, as a mistake in the
+  /// source.
   public init(integerLiteral value: UInt8) {
     guard let simple = Self(rawValue: value) else {
       preconditionFailure("\(value) is not a simple value of its own")
     }
     self = simple
+  }
+}
+
+/// Bytes that hold exactly one well-formed CBOR item, for ``CBORValue/raw(_:)``:
+/// an item received and kept as it came, such as a COSE protected header or an
+/// mdoc SessionTranscript whose exact bytes both ends hash.
+///
+/// The initializer checks the bytes, so ``CBORValue/encoded`` writes a raw item
+/// as it is and still produces one well-formed item.
+///
+/// Equality and hashing compare the bytes, outside the data model's equality
+/// (§5.6.1): two encodings of one value are different raw items, and a raw item
+/// equals no other case of ``CBORValue``.
+public struct CBORRawItem: Hashable, Sendable {
+  /// The item's encoding, as given to ``init(_:options:)``.
+  public let bytes: Data
+
+  /// Keeps a copy of `bytes` once they are exactly one item that
+  /// ``CBORValue/init(decoding:options:)`` would accept under `options`.
+  ///
+  /// The item is checked where it lies, without building a ``CBORValue``.
+  /// Throws as decoding does: ``CBORError/truncated`` for empty bytes,
+  /// ``CBORError/trailingBytes`` for more than one item.
+  public init(
+    _ bytes: some ContiguousBytes,
+    options: CBORDecodingOptions = CBORDecodingOptions()
+  ) throws(CBORError) {
+    // Check the copy, not the caller's buffer: memory another writer can change
+    // (a mapped file, shared memory) could otherwise differ between the check
+    // and the copy.
+    let copy = bytes.withUnsafeBytes { Data($0) }
+    try withBytes(of: copy) { (buffer) throws(CBORError) in
+      var decoder = CBORValueDecoder(data: buffer, options: options)
+      try decoder.skip()
+      guard decoder.offset == buffer.count else { throw .trailingBytes }
+    }
+    self.bytes = copy
   }
 }
 

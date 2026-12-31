@@ -70,10 +70,10 @@
 
     /// The initial byte of the next item, once the item may start: not a stray break, not too deep.
     mutating func head() throws(CBORError) -> UInt8 {
-      guard decoder.offset < decoder.data.count else { throw .insufficientData }
+      guard decoder.offset < decoder.data.count else { throw .truncated }
       let byte = decoder.data[decoder.offset]
-      if byte == 0xFF { throw .invalidFormat("Break outside an indefinite-length item") }
-      guard decoder.depth < decoder.options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+      if byte == 0xFF { throw .malformed("Break outside an indefinite-length item") }
+      guard decoder.depth < decoder.options.maxDepth else { throw .nestingTooDeep }
       return byte
     }
 
@@ -106,16 +106,11 @@
   }
 
   extension DeserializationError {
+    /// Every case is listed, so that a case added to `CBORError` is sorted here before the package builds.
     init(_ error: CBORError, at path: StructurePath? = nil) {
       switch error {
-      case .invalidFormat(let message):
-        self = .dataCorrupted(at: path, message: message)
-      case .unsupportedType(let message):
-        self = .unsupportedType(message, at: path)
-      case .insufficientData:
-        self = .dataCorrupted(at: path, message: "The data ends before the item does")
-      case .invalidUTF8String:
-        self = .dataCorrupted(at: path, message: "A text string is not valid UTF-8")
+      case .truncated, .malformed, .invalidUTF8, .duplicateMapKey, .nestingTooDeep, .indefiniteLengthNotAllowed, .trailingBytes, .notDeterministic, .unsupportedMapKey:
+        self = .dataCorrupted(at: path, message: error.description)
       }
     }
   }
@@ -167,7 +162,7 @@
         let count = try reader.pointee.decoder.length(byte & 0x1F)
         if let count {
           // An entry is a key and a value, at least two bytes.
-          guard count <= (reader.pointee.decoder.data.count - reader.pointee.decoder.offset) / 2 else { throw .insufficientData }
+          guard count <= (reader.pointee.decoder.data.count - reader.pointee.decoder.offset) / 2 else { throw .truncated }
         }
         return count
       }
@@ -185,7 +180,7 @@
         let count = try reader.pointee.decoder.length(byte & 0x1F)
         if let count {
           // An element is at least one byte.
-          guard count <= reader.pointee.decoder.data.count - reader.pointee.decoder.offset else { throw .insufficientData }
+          guard count <= reader.pointee.decoder.data.count - reader.pointee.decoder.offset else { throw .truncated }
         }
         return count
       }
@@ -535,7 +530,7 @@
         if remaining == 0 { return nil }
         if remaining < 0 {
           let decoder = reader.pointee.decoder
-          guard decoder.offset < decoder.data.count else { throw .insufficientData }
+          guard decoder.offset < decoder.data.count else { throw .truncated }
           if decoder.data[decoder.offset] == 0xFF {
             reader.pointee.decoder.offset += 1
             remaining = 0
@@ -580,19 +575,19 @@
         if table.isEmpty {
           for index in base..<reader.pointee.seen.count {
             let seen = reader.pointee.seen[index]
-            if seen.count == text.count, equalBytes(range(seen), text) { throw .invalidFormat("Duplicate map key") }
+            if seen.count == text.count, equalBytes(range(seen), text) { throw .duplicateMapKey }
           }
         } else {
           let mask = table.count - 1
           var slot = Self.hash(text) & mask
           while table[slot] != 0 {
             let seen = reader.pointee.seen[base + Int(table[slot]) - 1]
-            if seen.count == text.count, equalBytes(range(seen), text) { throw .invalidFormat("Duplicate map key") }
+            if seen.count == text.count, equalBytes(range(seen), text) { throw .duplicateMapKey }
             slot = (slot + 1) & mask
           }
         }
         if let other, other[.text(String(decoding: text, as: UTF8.self))] != nil {
-          throw .invalidFormat("Duplicate map key")
+          throw .duplicateMapKey
         }
       }
 
@@ -759,7 +754,7 @@
         if remaining == 0 { return false }
         if remaining < 0 {
           let decoder = reader.pointee.decoder
-          guard decoder.offset < decoder.data.count else { throw .insufficientData }
+          guard decoder.offset < decoder.data.count else { throw .truncated }
           if decoder.data[decoder.offset] == 0xFF {
             reader.pointee.decoder.offset += 1
             remaining = 0

@@ -14,8 +14,8 @@ import Testing
     #expect(try CBORValue(decoding: [UInt8](item)) == expected)
     #expect(try CBORValue(decoding: padded[2..<(2 + item.count)]) == expected)
     #expect(try item.withUnsafeBytes { try CBORValue(decoding: $0) } == expected)
-    #expect(throws: CBORError.self) { try CBORValue(decoding: padded[2...]) }
-    #expect(throws: CBORError.self) { try CBORValue(decoding: [UInt8]()) }
+    #expect(throws: CBORError.trailingBytes) { try CBORValue(decoding: padded[2...]) }
+    #expect(throws: CBORError.truncated) { try CBORValue(decoding: [UInt8]()) }
   }
 
   // MARK: Options
@@ -25,7 +25,7 @@ import Testing
   @Test(arguments: ["5f 41 00 ff", "7f 61 61 ff", "9f ff", "bf ff", "9f 01 ff"])
   func mdocOptionsRejectIndefiniteLength(item: String) throws {
     let data = hex(item.filter { $0 != " " })
-    #expect(throws: CBORError.self) { try CBORValue(decoding: data, options: Self.mdoc) }
+    #expect(throws: CBORError.indefiniteLengthNotAllowed) { try CBORValue(decoding: data, options: Self.mdoc) }
     _ = try CBORValue(decoding: data)
   }
 
@@ -41,13 +41,13 @@ import Testing
     let beyond = Data(repeating: 0x81, count: depth) + hex("80")
 
     _ = try CBORValue(decoding: within, options: options)
-    #expect(throws: CBORError.self) { try CBORValue(decoding: beyond, options: options) }
+    #expect(throws: CBORError.nestingTooDeep) { try CBORValue(decoding: beyond, options: options) }
   }
 
   @Test func theDefaultDepthIsSixtyFour() throws {
     #expect(CBORDecodingOptions().maxDepth == 64)
     _ = try CBORValue(decoding: Data(repeating: 0x81, count: 63) + hex("80"))
-    #expect(throws: CBORError.self) { try CBORValue(decoding: Data(repeating: 0x81, count: 64) + hex("80")) }
+    #expect(throws: CBORError.nestingTooDeep) { try CBORValue(decoding: Data(repeating: 0x81, count: 64) + hex("80")) }
   }
 
   /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes
@@ -73,15 +73,15 @@ import Testing
 
   // MARK: Validity
 
-  @Test(arguments: ["62 c3 28", "61 ff", "63 e2 82", "7f 61 61 62 c3 28 ff", "62 c0 80", "63 ed a0 80"])
+  @Test(arguments: ["62 c3 28", "61 ff", "62 e2 82", "7f 61 61 62 c3 28 ff", "62 c0 80", "63 ed a0 80"])
   func invalidUTF8IsRejected(item: String) {
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+    #expect(throws: CBORError.invalidUTF8) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
   }
 
   /// A code point cannot be spread over two chunks (§3.2.3).
   @Test func aCodePointSplitBetweenChunksIsRejected() {
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex("7f61c261a9ff")) }
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex("7f62c3a9" + "61c3" + "61a9ff")) }
+    #expect(throws: CBORError.invalidUTF8) { try CBORValue(decoding: hex("7f61c261a9ff")) }
+    #expect(throws: CBORError.invalidUTF8) { try CBORValue(decoding: hex("7f62c3a9" + "61c3" + "61a9ff")) }
   }
 
   @Test func aByteOrderMarkIsKept() throws {
@@ -96,7 +96,7 @@ import Testing
     "a2 f9 7e00 01 fa 7fc00000 02", "a2 f9 7e00 01 f9 fe00 02",
   ])
   func aDuplicateKeyIsRejected(item: String) {
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
   }
 
   @Test func aLargeMapKeepsToTheSameKeyRules() throws {
@@ -110,8 +110,8 @@ import Testing
     #expect(map[.text("\u{65}\u{301}")] == nil)
     #expect(map[.text("é")] == 2)
     #expect(map[CBORValue(20)] == nil)
-    #expect(throws: CBORError.self) { try map.append(CBORValue(13), 0) }
-    #expect(throws: CBORError.self) { try map.append(.double(1.5), 0) }
+    #expect(throws: CBORError.duplicateMapKey) { try map.append(CBORValue(13), 0) }
+    #expect(throws: CBORError.duplicateMapKey) { try map.append(.double(1.5), 0) }
     #expect(map.count == 22)
   }
 
@@ -119,9 +119,9 @@ import Testing
     let distinct = Data([0xAC]) + Data((0..<12).flatMap { [UInt8($0), 0x00] })
     _ = try CBORValue(decoding: distinct)
     let repeated = Data([0xAD]) + Data((0..<12).flatMap { [UInt8($0), 0x00] }) + Data([0x03, 0x01])
-    #expect(throws: CBORError.self) { try CBORValue(decoding: repeated) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: repeated) }
     let floats = Data([0xAD]) + Data((0..<11).flatMap { [UInt8($0), 0x00] }) + hex("f93e00 00 fb3ff8000000000000 01".filter { $0 != " " })
-    #expect(throws: CBORError.self) { try CBORValue(decoding: floats) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: floats) }
   }
 
   @Test func indefiniteStringsDecodeLikeDefiniteOnes() throws {
@@ -183,10 +183,12 @@ import Testing
     #expect(map != [1: 2, 3: 4, 5: 6])
   }
 
-  @Test(arguments: [CBORValue.array([.raw(Data([0x01]))]), .tagged(1, .raw(Data([0x01]))), .map([1: .raw(Data([0x01]))])])
+  static let one = try! CBORRawItem(hex("01"))
+
+  @Test(arguments: [CBORValue.array([.raw(one)]), .tagged(1, .raw(one)), .map([1: .raw(one)])])
   func aKeyHoldingARawItemIsRefused(key: CBORValue) {
     var map = CBORMap()
-    #expect(throws: CBORError.self) { try map.append(key, 1) }
+    #expect(throws: CBORError.unsupportedMapKey) { try map.append(key, 1) }
   }
 
   @Test func onlySimpleValuesWithoutACaseOfTheirOwnExist() {
@@ -261,20 +263,73 @@ import Testing
   @Test func floatKeysOfOneValueCollide() throws {
     var map = CBORMap()
     try map.append(.float(1), "a")
-    #expect(throws: CBORError.self) { try map.append(.double(1), "b") }
+    #expect(throws: CBORError.duplicateMapKey) { try map.append(.double(1), "b") }
   }
 
   @Test func rawItemsMustAlreadyBeDeterministic() throws {
-    #expect(try CBORValue.array([.raw(hex("a201020304"))]).deterministicEncoding() == hex("81a201020304"))
-    #expect(throws: CBORError.self) { try CBORValue.raw(hex("a203040102")).deterministicEncoding() }
-    #expect(throws: CBORError.self) { try CBORValue.raw(hex("1801")).deterministicEncoding() }
-    #expect(throws: CBORError.self) { try CBORValue.raw(hex("9fff")).deterministicEncoding() }
-    #expect(throws: CBORError.self) { try CBORValue.raw(hex("ff")).deterministicEncoding() }
+    #expect(try CBORValue.array([.raw(CBORRawItem(hex("a201020304")))]).deterministicEncoding() == hex("81a201020304"))
+    for item in ["a203040102", "1801", "9fff", "fa3f800000"] {
+      let raw = try CBORRawItem(hex(item))
+      #expect(throws: CBORError.notDeterministic, "\(item)") { try CBORValue.raw(raw).deterministicEncoding() }
+    }
+    // Read back at the default depth to be checked.
+    let deep = try CBORRawItem(Data(repeating: 0x81, count: 64) + hex("80"), options: CBORDecodingOptions(maxDepth: 65))
+    #expect(CBORValue.raw(deep).encoded == deep.bytes)
+    #expect(throws: CBORError.nestingTooDeep) { try CBORValue.raw(deep).deterministicEncoding() }
   }
 
-  @Test func anEmptyRawItemWritesNothingAndIsNotDeterministic() throws {
-    #expect(CBORValue.raw(Data()).encoded.isEmpty)
-    #expect(throws: CBORError.self) { try CBORValue.raw(Data()).deterministicEncoding() }
+  /// What `.raw` can write is one well-formed item, so an empty or broken one cannot be made.
+  @Test func aRawItemIsExactlyOneWellFormedItem() throws {
+    #expect(throws: CBORError.truncated) { try CBORRawItem(Data()) }
+    #expect(throws: CBORError.truncated) { try CBORRawItem(hex("82 01".filter { $0 != " " })) }
+    #expect(throws: CBORError.trailingBytes) { try CBORRawItem(hex("0102")) }
+    #expect(throws: CBORError.trailingBytes) { try CBORRawItem(hex("80 a0".filter { $0 != " " })) }
+    for broken in ["ff", "1c", "81ff", "5f00ff"] {
+      let error = #expect(throws: CBORError.self, "\(broken)") { try CBORRawItem(hex(broken)) }
+      #expect(error?.isMalformed == true, "\(broken) threw \(String(describing: error))")
+    }
+    #expect(throws: CBORError.invalidUTF8) { try CBORRawItem(hex("62c328")) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORRawItem(hex("a201010102")) }
+    #expect(throws: CBORError.indefiniteLengthNotAllowed) { try CBORRawItem(hex("9fff"), options: Self.mdoc) }
+    #expect(throws: CBORError.nestingTooDeep) { try CBORRawItem(hex("818180"), options: CBORDecodingOptions(maxDepth: 2)) }
+
+    #expect(try CBORRawItem(hex("9f0102ff")).bytes == hex("9f0102ff"))
+    let padded = hex("ff01ff")
+    let slice = try CBORRawItem(padded[1..<2])
+    #expect(slice.bytes == hex("01"))
+    #expect(slice.bytes.startIndex == 0)
+    #expect(try CBORRawItem([0xF6] as [UInt8]).bytes == hex("f6"))
+  }
+
+  /// Input that breaks two rules, here a repeated key whose value is a stray
+  /// break, throws one case whether it is decoded or kept raw.
+  @Test(arguments: ["a2 01 00 01 ff", "bf 01 00 01 ff"])
+  func aRawItemThrowsWhatDecodingThrows(item: String) {
+    let bytes = hex(item.filter { $0 != " " })
+    let decoding = #expect(throws: CBORError.self) { try CBORValue(decoding: bytes) }
+    let raw = #expect(throws: CBORError.self) { try CBORRawItem(bytes) }
+    #expect(decoding?.isMalformed == true)
+    #expect(raw == decoding)
+  }
+
+  @Test func aRawItemRoundTripsThroughEncoded() throws {
+    let item = try CBORRawItem(hex("9f0102ff"))
+    #expect(CBORValue.raw(item).encoded == item.bytes)
+    let value: CBORValue = [.raw(item), 3]
+    #expect(value.encoded == hex("829f0102ff03"))
+    #expect(try CBORValue(decoding: value.encoded) == [[1, 2], 3])
+  }
+
+  /// Raw items compare by their bytes, not by the value they encode.
+  @Test func rawItemsCompareByTheirBytes() throws {
+    let short = try CBORRawItem(hex("01"))
+    let long = try CBORRawItem(hex("1801"))
+    #expect(short == (try CBORRawItem(Data([0x01]))))
+    #expect(short != long)
+    #expect(CBORValue.raw(short) == .raw(try CBORRawItem(hex("01"))))
+    #expect(CBORValue.raw(short).hashValue == CBORValue.raw(try CBORRawItem(hex("01"))).hashValue)
+    #expect(CBORValue.raw(short) != .raw(long))
+    #expect(CBORValue.raw(short) != .unsigned(1))
   }
 
   /// `[1, {"b": h'…', "a": 0}]` encoded in `size` bytes, either side of the
