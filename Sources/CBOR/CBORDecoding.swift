@@ -104,43 +104,42 @@ public struct CBORDecodingOptions: Hashable, Sendable {
 }
 
 extension CBORValue {
-  /// Decodes `data` as exactly one CBOR item, with default options.
+  /// Decodes `bytes` as exactly one CBOR item, reading them where they are.
   ///
   /// Bytes left over after the item ends throw ``CBORError/trailingBytes``
   /// rather than being ignored: a tail that one side drops and the other reads
   /// as a second item is how "what was signed" and "what was displayed" come
-  /// apart.
-  public init(decoding data: Data) throws(CBORError) {
-    try self.init(decoding: data, options: CBORDecodingOptions())
-  }
-
-  public init(decoding data: Data, options: CBORDecodingOptions) throws(CBORError) {
-    self = try Self.decode(data, options: options)
-  }
-
-  /// Decodes `bytes` as exactly one CBOR item, reading them where they are.
+  /// apart. Each other ``CBORError`` case names one way the input can fail,
+  /// except ``CBORError/notDeterministic`` and ``CBORError/unsupportedMapKey``,
+  /// which only encoding and building values throw.
+  ///
+  /// The caller bounds the size of `bytes`: the decoded value takes a small
+  /// multiple of the input in memory, and ``CBORDecodingOptions/maxDepth``
+  /// bounds only its depth.
+  @inlinable
   public init(
     decoding bytes: some ContiguousBytes,
     options: CBORDecodingOptions = CBORDecodingOptions()
   ) throws(CBORError) {
-    self = try Self.decode(bytes, options: options)
+    self = try withBytes(of: bytes) { (buffer) throws(CBORError) in try Self.decode(buffer, options: options) }
   }
 
-  private static func decode(
-    _ bytes: some ContiguousBytes,
-    options: CBORDecodingOptions
-  ) throws(CBORError) -> CBORValue {
-    try withBytes(of: bytes) { (buffer) throws(CBORError) in
-      var decoder = CBORValueDecoder(data: buffer, options: options)
-      let value = try decoder.decode()
-      guard decoder.offset == buffer.count else { throw .trailingBytes }
-      return value
-    }
+  /// The decoder behind ``init(decoding:options:)``. The initializer is inlined
+  /// so that the caller's module specializes it for its type of bytes: called
+  /// unspecialized from another module, it made the benchmark that decodes
+  /// many small COSE maps take 1.6 times as long.
+  @usableFromInline
+  static func decode(_ buffer: UnsafeRawBufferPointer, options: CBORDecodingOptions) throws(CBORError) -> CBORValue {
+    var decoder = CBORValueDecoder(data: buffer, options: options)
+    let value = try decoder.decode()
+    guard decoder.offset == buffer.count else { throw .trailingBytes }
+    return value
   }
 }
 
 /// `body` over the bytes of `bytes`, passing on the typed error that
 /// `withUnsafeBytes` would widen to `any Error`.
+@inlinable
 func withBytes<T>(
   of bytes: some ContiguousBytes,
   _ body: (UnsafeRawBufferPointer) throws(CBORError) -> T
