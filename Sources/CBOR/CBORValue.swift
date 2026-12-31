@@ -9,7 +9,8 @@
 /// The cases are fixed for every 1.x release, because RFC 8949's data model is
 /// closed: new kinds of data arrive as tags and simple values, which
 /// ``tagged(_:_:)`` and ``simple(_:)`` already carry. A `switch` over a value
-/// may therefore list every case without a `default`.
+/// may therefore list every case without a `default`; `@frozen` keeps that true
+/// when the module is built for distribution (library evolution).
 ///
 /// Decoding maps each item to the case of its major type. A half-precision
 /// float decodes to ``float(_:)``, which holds every binary16 value exactly;
@@ -23,6 +24,7 @@
 /// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
 /// Equal values can differ on the wire; compare ``encoded`` to tell them
 /// apart.
+@frozen
 public enum CBORValue: Sendable {
   /// Major type 0: a non-negative integer.
   case unsigned(UInt64)
