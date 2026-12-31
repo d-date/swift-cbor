@@ -30,9 +30,10 @@ public enum CBORValue: Sendable {
   case undefined
   case float(Float)
   case double(Double)
-  /// Bytes that are already one encoded item, written out as they are. The
-  /// decoder never yields this.
-  case raw(Data)
+  /// One item already encoded, written out as it is. It equals only a `.raw`
+  /// with the same bytes, outside §5.6.1; see ``CBORRawItem``. The decoder
+  /// never yields this.
+  case raw(CBORRawItem)
 }
 
 extension CBORValue {
@@ -246,6 +247,39 @@ extension CBORSimpleValue: ExpressibleByIntegerLiteral {
       preconditionFailure("\(value) is not a simple value of its own")
     }
     self = simple
+  }
+}
+
+/// Bytes that hold exactly one well-formed CBOR item, for ``CBORValue/raw(_:)``:
+/// an item received and kept as it came, such as a COSE protected header or an
+/// mdoc SessionTranscript whose exact bytes both ends hash.
+///
+/// The initializer checks the bytes, so ``CBORValue/encoded`` writes a raw item
+/// as it is and still produces one well-formed item.
+///
+/// Equality and hashing compare the bytes, outside the data model's equality
+/// (§5.6.1): two encodings of one value are different raw items, and a raw item
+/// equals no other case of ``CBORValue``.
+public struct CBORRawItem: Hashable, Sendable {
+  /// The item's encoding, as given to ``init(_:options:)``.
+  public let bytes: Data
+
+  /// Keeps a copy of `bytes` once they are exactly one item that
+  /// ``CBORValue/init(decoding:options:)`` would accept under `options`.
+  ///
+  /// The item is checked where it lies, without building a ``CBORValue``.
+  /// Throws as decoding does: ``CBORError/truncated`` for empty bytes,
+  /// ``CBORError/trailingBytes`` for more than one item.
+  public init(
+    _ bytes: some ContiguousBytes,
+    options: CBORDecodingOptions = CBORDecodingOptions()
+  ) throws(CBORError) {
+    self.bytes = try withBytes(of: bytes) { (buffer) throws(CBORError) in
+      var decoder = CBORValueDecoder(data: buffer, options: options)
+      try decoder.skip()
+      guard decoder.offset == buffer.count else { throw .trailingBytes }
+      return Data(buffer)
+    }
   }
 }
 

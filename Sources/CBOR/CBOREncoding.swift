@@ -88,8 +88,8 @@ extension CBORValue {
       } else {
         9
       }
-    case .raw(let value):
-      value.count
+    case .raw(let item):
+      item.bytes.count
     }
   }
 
@@ -159,14 +159,13 @@ extension CBORValue {
         output.append(0xFB)
         output.appendBigEndian(value.bitPattern)
       }
-    case .raw(let value):
+    case .raw(let item):
       if deterministic {
-        let item = try CBORValue(decoding: value)
-        guard try item.deterministicEncoding() == value else {
-          throw .invalidFormat("Raw item is not in deterministic encoding")
+        guard try CBORValue(decoding: item.bytes).deterministicEncoding() == item.bytes else {
+          throw .notDeterministic
         }
       }
-      value.withUnsafeBytes { output.copy($0) }
+      item.bytes.withUnsafeBytes { output.copy($0) }
     }
   }
 

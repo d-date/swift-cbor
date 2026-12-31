@@ -78,7 +78,7 @@ import Testing
 
   @Test func aRawItemIsNotAKey() {
     var map = CBORMap()
-    #expect(throws: CBORError.self) { try map.append(.raw(Data([0x01])), 1) }
+    #expect(throws: CBORError.unsupportedMapKey) { try map.append(.raw(CBORRawItem(Data([0x01]))), 1) }
     #expect(map.isEmpty)
   }
 
@@ -89,15 +89,15 @@ import Testing
     var map = CBORMap()
     try map.append(key, 1)
     #expect(map[key] == 1)
-    #expect(throws: CBORError.self) { try map.append(key, 2) }
+    #expect(throws: CBORError.duplicateMapKey) { try map.append(key, 2) }
   }
 
   @Test func aRepeatedKeyIsRefused() {
     var map: CBORMap = [1: "a"]
-    #expect(throws: CBORError.self) { try map.append(1, "b") }
+    #expect(throws: CBORError.duplicateMapKey) { try map.append(1, "b") }
     #expect(map[1] == "a")
     // {1: 1, 1: 2}
-    #expect(throws: CBORError.self) { try CBORValue(decoding: Data([0xA2, 0x01, 0x01, 0x01, 0x02])) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: Data([0xA2, 0x01, 0x01, 0x01, 0x02])) }
   }
 
   /// `true` and `1` are different keys, as are a text and a byte string with
@@ -143,9 +143,9 @@ import Testing
 
   /// Pre-encoded bytes go into the output untouched, which is how a received
   /// SessionTranscript keeps the exact bytes both ends hash.
-  @Test func anEncodedItemIsWrittenAsItIs() {
+  @Test func anEncodedItemIsWrittenAsItIs() throws {
     let received = Data([0x83, 0xF6, 0xF6, 0xF6])
-    let value: CBORValue = ["SessionTranscript", .raw(received)]
+    let value: CBORValue = ["SessionTranscript", .raw(try CBORRawItem(received))]
 
     var expected = hex("8271") + Data("SessionTranscript".utf8)
     expected += received

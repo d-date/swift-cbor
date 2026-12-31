@@ -78,11 +78,7 @@
             }
           }
           let offset = pointer.pointee.decoder.offset
-          guard offset == buffer.count else {
-            throw DeserializationError(
-              .invalidFormat("Trailing bytes after the top-level item: \(buffer.count - offset) unread")
-            )
-          }
+          guard offset == buffer.count else { throw DeserializationError(.trailingBytes) }
           return value
         }
       }

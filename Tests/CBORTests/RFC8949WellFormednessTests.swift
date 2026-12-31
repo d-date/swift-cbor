@@ -34,9 +34,18 @@ import Testing
     + unclosedIndefiniteContainers + reservedAdditionalInformation + reservedTwoByteSimpleValues + chunksOfTheWrongType
     + chunksNotDefinite + breakOutsideAnIndefiniteItem + breakInADefiniteItem + breakInAValuePosition + indefiniteLengthOnIntegersAndTags
 
+  /// Examples that also break a validity rule, which the decoder meets first.
+  static let alsoInvalid: [String: CBORError] = ["bf 01 02 01 02": .duplicateMapKey]
+
+  /// Each is cut short or broken however it goes on.
   @Test(arguments: all)
   func isRejected(item: String) {
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+    let error = #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+    if let expected = Self.alsoInvalid[item] {
+      #expect(error == expected)
+    } else {
+      #expect(error == .truncated || error?.isMalformed == true, "\(item) threw \(String(describing: error))")
+    }
   }
 
   @Test func theListHasEveryExample() {
@@ -45,7 +54,7 @@ import Testing
 
   @Test(arguments: ["00 00", "f6 ff", "80 00", "5f 41 00 ff 00", "9f ff 00"])
   func trailingBytesAreRejected(item: String) {
-    #expect(throws: CBORError.self) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
+    #expect(throws: CBORError.trailingBytes) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
   }
 
   /// The two-byte form of a simple value from 32 on is well-formed.

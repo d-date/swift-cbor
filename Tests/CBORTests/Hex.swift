@@ -1,3 +1,4 @@
+import CBOR
 import Foundation
 
 func hex(_ string: String) -> Data {
@@ -13,4 +14,12 @@ func hex(_ string: String) -> Data {
     index = next
   }
   return bytes
+}
+
+extension CBORError {
+  /// Whether this is `.malformed`, whatever its message says.
+  var isMalformed: Bool {
+    guard case .malformed = self else { return false }
+    return true
+  }
 }

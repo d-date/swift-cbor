@@ -74,7 +74,7 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   /// For keys that cannot hold a `.raw` item, such as the decoder's.
   mutating func appendUnchecked(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
     guard position(of: key) == nil else {
-      throw .invalidFormat("Duplicate map key")
+      throw .duplicateMapKey
     }
     entries.append(Entry(key: key, value: value))
     if positions != nil {
@@ -88,7 +88,7 @@ public struct CBORMap: Hashable, Sendable, Sequence {
 
   private static func validate(_ key: CBORValue) throws(CBORError) {
     guard !key.holdsRaw else {
-      throw .invalidFormat("A map key cannot hold a raw item")
+      throw .unsupportedMapKey
     }
   }
 

@@ -4,11 +4,71 @@
   import Foundation
 #endif
 
-public enum CBORError: Error {
-  case invalidFormat(String)
-  case unsupportedType(String)
-  case insufficientData
-  case invalidUTF8String
+/// Why bytes could not be read as CBOR, a map could not take a key, or a value
+/// could not be encoded deterministically.
+///
+/// A minor release may add cases, so a `switch` outside this package needs an
+/// `@unknown default`. Match the case, not the text: ``description`` and the
+/// message of ``malformed(_:)`` are written for people and may change in any
+/// release.
+@nonexhaustive
+public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
+  /// The input ends before an item does: inside a head, a string's content or
+  /// an indefinite-length item, or where a definite-length array or map counts
+  /// more elements or entries than the bytes left could hold. Empty input and a
+  /// length beyond `Int` are truncated too, the latter because no buffer could
+  /// hold it, which keeps the case the same on 32-bit and 64-bit platforms.
+  case truncated
+
+  /// The input is not well-formed (RFC 8949 Appendix F) however it continues:
+  /// reserved additional information (28-30), indefinite length on an integer
+  /// or a tag, a break outside an indefinite-length item, a chunk of an
+  /// indefinite-length string that is not a definite-length string of its
+  /// type, or a simple value below 32 in the two-byte form. The message names
+  /// which, for people to read.
+  case malformed(String)
+
+  /// A text string, or one chunk of an indefinite-length text string, is not
+  /// valid UTF-8 (§5.3.1).
+  case invalidUTF8
+
+  /// A map in the input repeats a key, or ``CBORMap/append(_:_:)`` was given a
+  /// key the map already holds. Keys are compared by ``CBORValue``'s equality,
+  /// so `1.0` written in two widths is one key.
+  case duplicateMapKey
+
+  /// The input nests deeper than ``CBORDecodingOptions/maxDepth``.
+  case nestingTooDeep
+
+  /// The input holds an indefinite-length string, array or map and
+  /// ``CBORDecodingOptions/allowsIndefiniteLength`` is off.
+  case indefiniteLengthNotAllowed
+
+  /// Bytes follow the one item the input must hold.
+  case trailingBytes
+
+  /// ``CBORValue/deterministicEncoding()`` met a `.raw` item whose bytes are not
+  /// in Core Deterministic Encoding (§4.2.1).
+  case notDeterministic
+
+  /// A key given to ``CBORMap`` is or holds a `.raw` item, whose bytes the map
+  /// cannot compare with other keys.
+  case unsupportedMapKey
+
+  /// A sentence for people, not for matching.
+  public var description: String {
+    switch self {
+    case .truncated: "The input ends before the item does"
+    case .malformed(let message): "The input is not well-formed CBOR: \(message)"
+    case .invalidUTF8: "A text string is not valid UTF-8"
+    case .duplicateMapKey: "A map repeats a key"
+    case .nestingTooDeep: "The input nests deeper than the maximum depth"
+    case .indefiniteLengthNotAllowed: "Indefinite length is not accepted"
+    case .trailingBytes: "Bytes follow the top-level item"
+    case .notDeterministic: "A raw item is not in deterministic encoding"
+    case .unsupportedMapKey: "A map key cannot hold a raw item"
+    }
+  }
 }
 
 /// How strictly ``CBORValue/init(decoding:options:)`` reads its input.
@@ -46,9 +106,10 @@ public struct CBORDecodingOptions: Hashable, Sendable {
 extension CBORValue {
   /// Decodes `data` as exactly one CBOR item, with default options.
   ///
-  /// Bytes left over after the item ends are an error rather than something to
-  /// ignore: a tail that one side drops and the other reads as a second item
-  /// is how "what was signed" and "what was displayed" come apart.
+  /// Bytes left over after the item ends throw ``CBORError/trailingBytes``
+  /// rather than being ignored: a tail that one side drops and the other reads
+  /// as a second item is how "what was signed" and "what was displayed" come
+  /// apart.
   public init(decoding data: Data) throws(CBORError) {
     try self.init(decoding: data, options: CBORDecodingOptions())
   }
@@ -69,25 +130,24 @@ extension CBORValue {
     _ bytes: some ContiguousBytes,
     options: CBORDecodingOptions
   ) throws(CBORError) -> CBORValue {
-    var failure: CBORError?
-    let value: CBORValue? = bytes.withUnsafeBytes { buffer in
+    try withBytes(of: bytes) { (buffer) throws(CBORError) in
       var decoder = CBORValueDecoder(data: buffer, options: options)
-      do throws(CBORError) {
-        let value = try decoder.decode()
-        guard decoder.offset == buffer.count else {
-          throw .invalidFormat(
-            "Trailing bytes after the top-level item: \(buffer.count - decoder.offset) unread"
-          )
-        }
-        return value
-      } catch {
-        failure = error
-        return nil
-      }
+      let value = try decoder.decode()
+      guard decoder.offset == buffer.count else { throw .trailingBytes }
+      return value
     }
-    guard let value else { throw failure! }
-    return value
   }
+}
+
+/// `body` over the bytes of `bytes`, passing on the typed error that
+/// `withUnsafeBytes` would widen to `any Error`.
+func withBytes<T>(
+  of bytes: some ContiguousBytes,
+  _ body: (UnsafeRawBufferPointer) throws(CBORError) -> T
+) throws(CBORError) -> T {
+  var result: Result<T, CBORError>?
+  bytes.withUnsafeBytes { buffer in result = Result { () throws(CBORError) in try body(buffer) } }
+  return try result!.get()
 }
 
 /// `package` so that SerializationCBOR reads items with the same routines.
@@ -109,7 +169,7 @@ package struct CBORValueDecoder {
 
   package mutating func decode() throws(CBORError) -> CBORValue {
     guard let value = try decodeOrBreak() else {
-      throw .invalidFormat("Break outside an indefinite-length item")
+      throw .malformed("Break outside an indefinite-length item")
     }
     return value
   }
@@ -118,18 +178,18 @@ package struct CBORValueDecoder {
   /// keys of maps, which the duplicate check compares.
   package mutating func skip() throws(CBORError) {
     guard try skipOrBreak() else {
-      throw .invalidFormat("Break outside an indefinite-length item")
+      throw .malformed("Break outside an indefinite-length item")
     }
   }
 
   /// `skip()`, or `false` for the break stop code.
   private mutating func skipOrBreak() throws(CBORError) -> Bool {
-    guard offset < data.count else { throw .insufficientData }
+    guard offset < data.count else { throw .truncated }
     if data[offset] == 0xFF {
       offset += 1
       return false
     }
-    guard depth < options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+    guard depth < options.maxDepth else { throw .nestingTooDeep }
     depth += 1
     defer { depth -= 1 }
 
@@ -153,7 +213,7 @@ package struct CBORValueDecoder {
         while try skipOrBreak() {}
         break
       }
-      guard count <= data.count - offset else { throw .insufficientData }
+      guard count <= data.count - offset else { throw .truncated }
       for _ in 0..<count {
         try skip()
       }
@@ -166,7 +226,7 @@ package struct CBORValueDecoder {
         }
         break
       }
-      guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+      guard count <= (data.count - offset) / 2 else { throw .truncated }
       for _ in 0..<count {
         try keys.appendUnchecked(try decode(), .null)
         try skip()
@@ -183,12 +243,12 @@ package struct CBORValueDecoder {
   /// The next item, or `nil` for the break stop code. Only the loops over an
   /// indefinite-length array, map or string accept `nil`.
   private mutating func decodeOrBreak() throws(CBORError) -> CBORValue? {
-    guard offset < data.count else { throw .insufficientData }
+    guard offset < data.count else { throw .truncated }
     if data[offset] == 0xFF {
       offset += 1
       return nil
     }
-    guard depth < options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+    guard depth < options.maxDepth else { throw .nestingTooDeep }
     depth += 1
     defer { depth -= 1 }
 
@@ -229,7 +289,7 @@ package struct CBORValueDecoder {
     // An element is at least one byte, so a count beyond the bytes that are
     // left can never be met. Checking first keeps the loop from running
     // towards an attacker-chosen count.
-    guard count <= data.count - offset else { throw .insufficientData }
+    guard count <= data.count - offset else { throw .truncated }
     var elements: [CBORValue] = []
     elements.reserveCapacity(Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
@@ -251,7 +311,7 @@ package struct CBORValueDecoder {
       return map
     }
     // An entry is a key and a value, at least two bytes.
-    guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+    guard count <= (data.count - offset) / 2 else { throw .truncated }
     var map = CBORMap(minimumCapacity: Swift.min(count, Self.reservationLimit))
     for _ in 0..<count {
       let key = try decode()
@@ -268,14 +328,14 @@ package struct CBORValueDecoder {
     case 25: try readBigEndian(byteCount: 2)
     case 26: try readBigEndian(byteCount: 4)
     case 27: try readBigEndian(byteCount: 8)
-    case 28...30: throw .invalidFormat("Reserved additional information \(info)")
-    default: throw .invalidFormat("Additional information 31 is not valid here")
+    case 28...30: throw .malformed("Reserved additional information \(info)")
+    default: throw .malformed("Indefinite length on an integer or a tag")
     }
   }
 
   @inline(__always)
   private mutating func readBigEndian(byteCount: Int) throws(CBORError) -> UInt64 {
-    guard byteCount <= data.count - offset else { throw .insufficientData }
+    guard byteCount <= data.count - offset else { throw .truncated }
     let value: UInt64
     switch byteCount {
     case 1: value = UInt64(data[offset])
@@ -291,18 +351,18 @@ package struct CBORValueDecoder {
   package mutating func length(_ info: UInt8) throws(CBORError) -> Int? {
     if info == 31 {
       guard options.allowsIndefiniteLength else {
-        throw .invalidFormat("Indefinite length is not accepted")
+        throw .indefiniteLengthNotAllowed
       }
       return nil
     }
     guard let length = Int(exactly: try argument(info)) else {
-      throw .invalidFormat("Length too large")
+      throw .truncated
     }
     return length
   }
 
   package mutating func take(_ count: Int) throws(CBORError) -> UnsafeRawBufferPointer {
-    guard count <= data.count - offset else { throw .insufficientData }
+    guard count <= data.count - offset else { throw .truncated }
     let result = UnsafeRawBufferPointer(rebasing: data[offset..<offset + count])
     offset += count
     return result
@@ -338,17 +398,17 @@ package struct CBORValueDecoder {
     while offset < data.count, data[offset] != 0xFF {
       let head = data[offset]
       guard head >> 5 == majorType, head & 0x1F != 31 else {
-        throw .invalidFormat("Chunk of an indefinite-length string is not a definite string of its type")
+        throw .malformed("Chunk of an indefinite-length string is not a definite string of its type")
       }
       offset += 1
       guard let chunkCount = Int(exactly: try argument(head & 0x1F)) else {
-        throw .invalidFormat("Length too large")
+        throw .truncated
       }
       let chunk = try take(chunkCount)
       if majorType == 3 { try validateText(chunk) }
       body(chunk)
     }
-    guard offset < data.count else { throw .insufficientData }
+    guard offset < data.count else { throw .truncated }
     offset += 1
   }
 
@@ -369,7 +429,7 @@ package struct CBORValueDecoder {
     let utf8 = text.utf8
     guard utf8.count == bytes.count,
       utf8.withContiguousStorageIfAvailable({ equalBytes(UnsafeRawBufferPointer($0), bytes) }) ?? utf8.elementsEqual(bytes)
-    else { throw .invalidUTF8String }
+    else { throw .invalidUTF8 }
     return text
   }
 
@@ -386,12 +446,12 @@ package struct CBORValueDecoder {
     case 23:
       return .undefined
     case 24:
-      guard offset < data.count else { throw .insufficientData }
+      guard offset < data.count else { throw .truncated }
       let value = data[offset]
       // §3.3: the two-byte form of 0...31 is a syntax error, not another
       // spelling of the one-byte form.
       guard value >= 32 else {
-        throw .invalidFormat("Simple value \(value) must use the one-byte form")
+        throw .malformed("Simple value \(value) must use the one-byte form")
       }
       offset += 1
       return .simple(CBORSimpleValue(rawValue: value)!)
@@ -402,7 +462,7 @@ package struct CBORValueDecoder {
     case 27:
       return .double(Double(bitPattern: try readBigEndian(byteCount: 8)))
     default:
-      throw .invalidFormat("Reserved additional information \(info)")
+      throw .malformed("Reserved additional information \(info)")
     }
   }
 
