@@ -201,6 +201,26 @@
       #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Int.self, from: tagged.encoded) }
     }
 
+    @Test func cborValueKeepsEveryItemFromASpanToo() throws {
+      for value: CBORValue in [.undefined, .tagged(1, 1_700_000_000), .simple(CBORSimpleValue(rawValue: 16)!)] {
+        let read = try value.encoded.withUnsafeBytes { try CBORDeserializer().deserialize(CBORValue.self, from: RawSpan(_unsafeBytes: $0)) }
+        #expect(read == value)
+      }
+      #expect(throws: DeserializationError.self) {
+        try Data([0x01, 0x00]).withUnsafeBytes { try CBORDeserializer().deserialize(CBORValue.self, from: RawSpan(_unsafeBytes: $0)) }
+      }
+    }
+
+    @Test func aBignumHoldingTheWrongTypeSaysWhatItHolds() {
+      do {
+        _ = try CBORDeserializer().deserialize(UInt128.self, from: Data([0xC2, 0x01]))
+        Issue.record("expected a failure")
+      } catch {
+        #expect("\(error)".contains("integer"))
+        #expect(!"\(error)".contains("end of data"))
+      }
+    }
+
     @Test func malformedInputIsRejected() {
       let truncated = annValue.encoded.dropLast()
       #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Person.self, from: Data(truncated)) }
@@ -267,11 +287,37 @@
       #expect(path([Int: Int].self, [0xA1, 0x20, 0x61, 0x78]) == StructurePath([.integerKey(-1)]).description)
     }
 
+    @Test func pathsNameTheItemThatFailed() throws {
+      func path(_ type: (some CommonDeserializable).Type, _ bytes: [UInt8], _ options: CBORDecodingOptions = CBORDecodingOptions()) -> String? {
+        do {
+          _ = try CBORDeserializer(options: options).deserialize(type, from: Data(bytes))
+          Issue.record("expected a failure")
+          return nil
+        } catch {
+          return error.structurePath?.description
+        }
+      }
+      let chunkedAddress: [UInt8] = [0xA1, 0x7F, 0x67] + Array("address".utf8) + [0xFF, 0xA1, 0x64] + Array("city".utf8) + [0x61, 0x78]
+      #expect(path(Wrapper2.self, chunkedAddress, CBORDecodingOptions(maxDepth: 2)) == "address")
+      let badB: [UInt8] = [0x61, 0x62, 0x62, 0xC3, 0x28]
+      #expect(path(FirstEntry.self, [0xA2, 0x61, 0x61, 0x01] + badB) == "b")
+      #expect(path(FirstElement.self, [0x82, 0x01, 0x62, 0xC3, 0x28]) == StructurePath([.index(1)]).description)
+      #expect(path([String: Int].self, [0xA2, 0x61, 0x61, 0x01, 0x61, 0xFF, 0x02]) != "a")
+    }
+
     @Test func float16RoundsDoublesOnce() throws {
       let justAboveHalfAnUlp: [UInt8] = [0xFB, 0x3F, 0xF0, 0x02, 0, 0, 0, 0, 0x01]
       #expect(try CBORDeserializer().deserialize(Float16.self, from: Data(justAboveHalfAnUlp)) == 1.0009765625)
       #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Float16.self, from: Data([0xFA, 0x47, 0x80, 0, 0])) }
       #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Float16.self, from: Data([0xFA, 0x33, 0x00, 0, 0])) }
+    }
+
+    @Test func doublesThatUnderflowFloatAreRefused() throws {
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Float.self, from: Data([0xFB, 0, 0, 0, 0, 0, 0, 0, 0x01])) }
+      let smallest = CBORValue.double(Double(Float.leastNonzeroMagnitude)).encoded
+      #expect(try CBORDeserializer().deserialize(Float.self, from: smallest) == .leastNonzeroMagnitude)
+      let minusZero = try CBORDeserializer().deserialize(Float.self, from: CBORValue.double(-0.0).encoded)
+      #expect(minusZero == 0 && minusZero.sign == .minus)
     }
 
     @Test func serializedItemCountMismatchesAreErrors() {
@@ -317,6 +363,27 @@
       var map = try serializer.beginDictionary(pairCount: nil)
       try map.keySerializer().serialize("a")
       try map.finish()
+    }
+  }
+
+  /// Reads the first entry of a map and leaves the rest to `finish()`.
+  struct FirstEntry: CommonDeserializable {
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> FirstEntry {
+      var fields = try deserializer.beginStruct()
+      _ = try fields.nextKey()
+      _ = try fields.nextValue().deserialize(Int.self)
+      try fields.finish()
+      return FirstEntry()
+    }
+  }
+
+  /// Reads the first element of an array and leaves the rest to `finish()`.
+  struct FirstElement: CommonDeserializable {
+    static func deserialize(from deserializer: consuming some CommonDeserializer & ~Copyable & ~Escapable) throws(DeserializationError) -> FirstElement {
+      var elements = try deserializer.beginArray()
+      _ = try elements.nextElement()?.deserialize(Int.self)
+      try elements.finish()
+      return FirstElement()
     }
   }
 

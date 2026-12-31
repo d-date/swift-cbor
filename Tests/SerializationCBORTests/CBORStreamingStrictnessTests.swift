@@ -181,10 +181,17 @@
           cases += 1
           let core = try? CBORValue(decoding: Data(input))
           let reader = try? throughReader(CBORValue.self, input)
+          let skipped = try? throughReader(KeysOnly.self, input)
           if core == nil {
             #expect(reader == nil, "decoder refuses \(input), reader accepts")
-          } else if !Self.carriesTagsOrSimpleValues(core!) {
-            #expect(reader != nil, "decoder accepts \(input), reader refuses")
+            #expect(skipped == nil, "decoder refuses \(input), skipping the values accepts")
+          } else {
+            if !Self.carriesTagsOrSimpleValues(core!) {
+              #expect(reader != nil, "decoder accepts \(input), reader refuses")
+            }
+            if let map = core!.mapValue, map.allSatisfy({ $0.key.textValue != nil }) {
+              #expect(skipped != nil, "decoder accepts \(input), skipping the values refuses")
+            }
           }
         }
       }

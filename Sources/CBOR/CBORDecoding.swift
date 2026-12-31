@@ -114,6 +114,72 @@ package struct CBORValueDecoder {
     return value
   }
 
+  /// Reads the next item with every check `decode()` makes, building only the
+  /// keys of maps, which the duplicate check compares.
+  package mutating func skip() throws(CBORError) {
+    guard try skipOrBreak() else {
+      throw .invalidFormat("Break outside an indefinite-length item")
+    }
+  }
+
+  /// `skip()`, or `false` for the break stop code.
+  private mutating func skipOrBreak() throws(CBORError) -> Bool {
+    guard offset < data.count else { throw .insufficientData }
+    if data[offset] == 0xFF {
+      offset += 1
+      return false
+    }
+    guard depth < options.maxDepth else { throw .invalidFormat("Nesting too deep") }
+    depth += 1
+    defer { depth -= 1 }
+
+    let initialByte = data[offset]
+    offset += 1
+    let majorType = initialByte >> 5
+    let info = initialByte & 0x1F
+
+    switch majorType {
+    case 0, 1:
+      _ = try argument(info)
+    case 2, 3:
+      guard let count = try length(info) else {
+        try forEachChunk(majorType: majorType) { _ in }
+        break
+      }
+      let content = try take(count)
+      if majorType == 3 { try validateText(content) }
+    case 4:
+      guard let count = try length(info) else {
+        while try skipOrBreak() {}
+        break
+      }
+      guard count <= data.count - offset else { throw .insufficientData }
+      for _ in 0..<count {
+        try skip()
+      }
+    case 5:
+      var keys = CBORMap()
+      guard let count = try length(info) else {
+        while let key = try decodeOrBreak() {
+          try keys.appendUnchecked(key, .null)
+          try skip()
+        }
+        break
+      }
+      guard count <= (data.count - offset) / 2 else { throw .insufficientData }
+      for _ in 0..<count {
+        try keys.appendUnchecked(try decode(), .null)
+        try skip()
+      }
+    case 6:
+      _ = try argument(info)
+      try skip()
+    default:
+      _ = try simpleOrFloat(info)
+    }
+    return true
+  }
+
   /// The next item, or `nil` for the break stop code. Only the loops over an
   /// indefinite-length array, map or string accept `nil`.
   private mutating func decodeOrBreak() throws(CBORError) -> CBORValue? {
@@ -261,6 +327,14 @@ package struct CBORValueDecoder {
 
   package mutating func chunks(majorType: UInt8) throws(CBORError) -> Data {
     var content = Data()
+    try forEachChunk(majorType: majorType) { content.append(contentsOf: $0) }
+    return content
+  }
+
+  private mutating func forEachChunk(
+    majorType: UInt8,
+    _ body: (UnsafeRawBufferPointer) -> Void
+  ) throws(CBORError) {
     while offset < data.count, data[offset] != 0xFF {
       let head = data[offset]
       guard head >> 5 == majorType, head & 0x1F != 31 else {
@@ -271,12 +345,11 @@ package struct CBORValueDecoder {
         throw .invalidFormat("Length too large")
       }
       let chunk = try take(chunkCount)
-      if majorType == 3 { _ = try string(chunk) }
-      content.append(contentsOf: chunk)
+      if majorType == 3 { try validateText(chunk) }
+      body(chunk)
     }
     guard offset < data.count else { throw .insufficientData }
     offset += 1
-    return content
   }
 
   /// Throws unless `bytes` is valid UTF-8, building a string only for text that is not ASCII.

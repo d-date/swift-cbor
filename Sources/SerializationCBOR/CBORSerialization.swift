@@ -89,5 +89,16 @@
         throw DeserializationError(error)
       }
     }
+
+    /// Reads `bytes` as the item they are, tags and simple values included.
+    public func deserialize(_ type: CBORValue.Type, from bytes: RawSpan) throws(DeserializationError) -> CBORValue {
+      try bytes.withUnsafeBytes { (buffer) throws(DeserializationError) in
+        do throws(CBORError) {
+          return try CBORValue(decoding: buffer, options: options)
+        } catch {
+          throw DeserializationError(error)
+        }
+      }
+    }
   }
 #endif

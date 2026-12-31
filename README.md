@@ -88,7 +88,9 @@ let data = try CBORSerializer().serializeToData(Point(x: 1, y: -2))
 let point = try CBORDeserializer().deserialize(Point.self, from: data)
 ```
 
-Structs are maps with text keys, bytes are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading walks the input where it lies, without building a `CBORValue` tree or copying a `RawSpan`, and applies the checks of `CBORValue(decoding:)`: well-formedness, UTF-8, duplicate keys, the nesting limit, indefinite lengths only when the options allow them, and no trailing bytes. A struct field the type does not read is read and checked when its map finishes. Tags and simple values only pass through `CBORSerializer.serialize(_: CBORValue)` and `CBORDeserializer.deserialize(CBORValue.self, from:)`.
+Structs are maps with text keys, bytes (`serializeBytes`, `deserializeBytes`) are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading walks the input where it lies, without building a `CBORValue` tree or copying a `RawSpan`, and applies the checks of `CBORValue(decoding:)`: well-formedness, UTF-8, duplicate keys, the nesting limit, indefinite lengths only when the options allow them, and no trailing bytes. A struct field the type does not read is checked when its map finishes, without building its value. Tags and simple values only pass through `CBORSerializer.serialize(_: CBORValue)` and `CBORDeserializer.deserialize(CBORValue.self, from:)`.
+
+swift-serialization does not conform `Data` yet. Its Foundation conformances are to live in swift-foundation, so this module does not add them either. Until then, a client that reads or writes `Data` conforms it itself, as this package's tests do.
 
 ### Performance
 

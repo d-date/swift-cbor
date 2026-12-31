@@ -60,6 +60,7 @@
     private func chunkedKey(at offset: Int) -> String? {
       var copy = decoder
       copy.offset = offset
+      copy.depth = 0
       return (try? copy.decode())?.textValue
     }
 
@@ -79,7 +80,7 @@
     /// Reads the next item and drops it, which checks it completely.
     mutating func skip() throws(CBORError) {
       outstanding = false
-      _ = try decoder.decode()
+      try decoder.skip()
     }
 
     var nextKind: String {
@@ -222,8 +223,11 @@
         }
         reader.pointee.decoder.depth += 1
         defer { reader.pointee.decoder.depth -= 1 }
+        let kind = reader.pointee.nextKind
         let content = try convert(reader) { () throws(CBORError) in try reader.pointee.decoder.decode() }
-        guard case .bytes(let data) = content else { throw mismatch(expected: "\(T.self)") }
+        guard case .bytes(let data) = content else {
+          throw .typeMismatch(expected: "byte string", found: kind, at: reader.pointee.path)
+        }
         guard let big = Self.bignum(data) else {
           throw .dataCorrupted(at: reader.pointee.path, message: "A bignum does not fit in \(T.self)")
         }
@@ -328,7 +332,7 @@
         return value
       case .double(let value):
         let result = Float(value)
-        guard !(value.isFinite && result.isInfinite) else {
+        guard !value.isFinite || !(result.isInfinite || (result == 0 && value != 0)) else {
           throw .dataCorrupted(at: reader.pointee.path, message: "\(value) does not fit in Float")
         }
         return result
@@ -514,6 +518,7 @@
         } else {
           remaining -= 1
         }
+        reader.pointee.setTopFrame(.other)
         valuePending = true
         keyStart = reader.pointee.decoder.offset
         let byte = try reader.pointee.head()
@@ -638,16 +643,20 @@
         }
       }
 
+      private func frame(for key: Key) -> CBORReader.Frame {
+        switch key {
+        case .text(let offset, let count, _): .key(offset: offset, count: count)
+        case .other(.text): .chunkedKey(offset: keyStart)
+        case .other(.unsigned(let n)): Int(exactly: n).map { .integerKey($0) } ?? .other
+        case .other(.negative(let n)): Int(exactly: n).map { .integerKey(-1 - $0) } ?? .other
+        case .other: .other
+        }
+      }
+
       @_lifetime(&self)
       public mutating func nextKeyDeserializer() throws(DeserializationError) -> CBORStreamDeserializer? {
         guard let key = try nextKeyOrNil() else { return nil }
-        switch key {
-        case .text(let offset, let count, _): reader.pointee.setTopFrame(.key(offset: offset, count: count))
-        case .other(.text): reader.pointee.setTopFrame(.chunkedKey(offset: keyStart))
-        case .other(.unsigned(let n)): reader.pointee.setTopFrame(Int(exactly: n).map { .integerKey($0) } ?? .other)
-        case .other(.negative(let n)): reader.pointee.setTopFrame(Int(exactly: n).map { .integerKey(-1 - $0) } ?? .other)
-        case .other: reader.pointee.setTopFrame(.other)
-        }
+        reader.pointee.setTopFrame(frame(for: key))
         reader.pointee.decoder.offset = keyStart
         reader.pointee.outstanding = true
         return CBORStreamDeserializer(reader: reader)
@@ -693,7 +702,9 @@
       }
 
       public consuming func finish() throws(DeserializationError) {
-        while try nextKeyOrNil() != nil {}
+        while let key = try nextKeyOrNil() {
+          reader.pointee.setTopFrame(frame(for: key))
+        }
         reader.pointee.seen.removeSubrange(base...)
         reader.pointee.decoder.depth -= 1
         reader.pointee.frames.removeLast()
@@ -743,6 +754,8 @@
 
       public consuming func finish() throws(DeserializationError) {
         while try convert(reader, { () throws(CBORError) in try advance() }) {
+          reader.pointee.setTopFrame(.index(index))
+          index += 1
           try convert(reader) { () throws(CBORError) in try reader.pointee.skip() }
         }
         reader.pointee.decoder.depth -= 1
