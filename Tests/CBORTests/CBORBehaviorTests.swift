@@ -301,6 +301,17 @@ import Testing
     #expect(try CBORRawItem([0xF6] as [UInt8]).bytes == hex("f6"))
   }
 
+  /// Input that breaks two rules, here a repeated key whose value is a stray
+  /// break, throws one case whether it is decoded or kept raw.
+  @Test(arguments: ["a2 01 00 01 ff", "bf 01 00 01 ff"])
+  func aRawItemThrowsWhatDecodingThrows(item: String) {
+    let bytes = hex(item.filter { $0 != " " })
+    let decoding = #expect(throws: CBORError.self) { try CBORValue(decoding: bytes) }
+    let raw = #expect(throws: CBORError.self) { try CBORRawItem(bytes) }
+    #expect(decoding?.isMalformed == true)
+    #expect(raw == decoding)
+  }
+
   @Test func aRawItemRoundTripsThroughEncoded() throws {
     let item = try CBORRawItem(hex("9f0102ff"))
     #expect(CBORValue.raw(item).encoded == item.bytes)
