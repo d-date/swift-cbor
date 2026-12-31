@@ -121,7 +121,16 @@ public struct CBORMap: Hashable, Sendable, Sequence {
     case .scan:
       // `firstIndex` borrows each entry; `contains(where:)` would copy it.
       guard entries.firstIndex(where: { $0.key == key }) == nil else { throw .duplicateMapKey }
-      if key.isContainer { lookup = .hashes(entries.map(\.key.hashValue) + [key.hashValue]) }
+      if key.isContainer {
+        // As much room as the entries have, up to the most hashes a map keeps:
+        // the decoder sizes the entries to the map's count, so one allocation
+        // holds them all.
+        var hashes: [Int] = []
+        hashes.reserveCapacity(Swift.min(entries.capacity, Self.indexThreshold))
+        for entry in entries { hashes.append(entry.key.hashValue) }
+        hashes.append(key.hashValue)
+        lookup = .hashes(hashes)
+      }
     }
     entries.append(Entry(key: key, value: value))
     if entries.count == Self.indexThreshold + 1 {
