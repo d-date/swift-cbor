@@ -41,11 +41,11 @@ public enum CBORValue: Sendable {
   case undefined
   /// A half- or single-precision float.
   ///
-  /// ``encoded`` writes it as a single, 5 bytes with the initial byte; ``deterministicEncoding()`` as a half, 3 bytes, when that keeps the value.
+  /// ``encoded`` writes it as a single, 5 bytes with the initial byte; ``deterministicEncoding()`` as a half, 3 bytes, when that keeps the value. ``preferredEncoding`` writes it as ``deterministicEncoding()`` does.
   case float(Float)
   /// A double-precision float.
   ///
-  /// ``encoded`` writes it as a double, 9 bytes with the initial byte; ``deterministicEncoding()`` as the shortest of half, single and double (3, 5 or 9 bytes) that keeps the value.
+  /// ``encoded`` writes it as a double, 9 bytes with the initial byte; ``deterministicEncoding()`` as the shortest of half, single and double (3, 5 or 9 bytes) that keeps the value. ``preferredEncoding`` writes it as ``deterministicEncoding()`` does.
   case double(Double)
   /// One item already encoded, written out as it is.
   ///
