@@ -19,9 +19,10 @@
 /// Equality and hashing are those of the generic data model (§5.6.1), so a
 /// map holds no two keys the RFC calls duplicates: `.float` and `.double`
 /// compare by number, so `.float(1) == .double(1)` and `0.0 == -0.0`, and a
-/// NaN equals any NaN with the same significand; maps compare as sets of
-/// pairs; `.text` compares by UTF-8 bytes rather than Swift's canonical
-/// equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`.
+/// NaN equals any NaN with the same sign and significand; maps compare as
+/// sets of pairs; `.text` compares by UTF-8 bytes rather than Swift's
+/// canonical equivalence. Integers stay apart from floats:
+/// `.unsigned(1) != .float(1)`.
 /// Equal values can differ on the wire; compare ``encoded`` to tell them
 /// apart.
 ///
@@ -290,18 +291,19 @@ extension CBORValue {
 
   private enum Number: Hashable {
     case value(Double)
-    /// The significand placed where binary64 keeps it.
-    case nan(UInt64)
+    /// The sign and the significand placed where binary64 keeps it.
+    case nan(FloatingPointSign, UInt64)
   }
 
   /// A float as §5.6.1 compares it. `Double`'s own equality and hashing already
   /// take `-0.0` for `0.0`; a NaN is read from its bits, since converting a
   /// signalling one would quiet it.
   private var number: Number? {
+    // Erratum 8589 to RFC 8949 adds the sign bit to NaN key equivalence.
     switch self {
-    case .float(let value) where value.isNaN: .nan(UInt64(value.bitPattern & 0x7F_FFFF) << 29)
+    case .float(let value) where value.isNaN: .nan(value.sign, UInt64(value.bitPattern & 0x7F_FFFF) << 29)
     case .float(let value): .value(Double(value))
-    case .double(let value) where value.isNaN: .nan(value.bitPattern & 0xF_FFFF_FFFF_FFFF)
+    case .double(let value) where value.isNaN: .nan(value.sign, value.bitPattern & 0xF_FFFF_FFFF_FFFF)
     case .double(let value): .value(value)
     default: nil
     }
