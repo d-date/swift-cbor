@@ -32,6 +32,11 @@ decoded.mapValue?[1]?.intValue  // 2
 - ``CBORSimpleValue``
 - ``CBORRawItem``
 
+### Editing maps
+
+- ``CBORMap/updateValue(_:forKey:)``
+- ``CBORMap/removeValue(forKey:)``
+
 ### Decoding
 
 - ``CBORDecodingOptions``
