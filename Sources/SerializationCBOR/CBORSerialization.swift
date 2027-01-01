@@ -9,7 +9,7 @@
   #endif
 
   /// Writes values as CBOR, in the shape of `JSONSerializer`.
-  public struct CBORSerializer {
+  public struct CBORSerializer: Sendable {
     public init() {}
 
     @inlinable
@@ -48,7 +48,7 @@
   }
 
   /// Reads CBOR into values, in the shape of `JSONDeserializer`.
-  public struct CBORDeserializer {
+  public struct CBORDeserializer: Sendable {
     public var options: CBORDecodingOptions
 
     public init(options: CBORDecodingOptions = CBORDecodingOptions()) {

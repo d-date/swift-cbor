@@ -399,6 +399,13 @@
       #expect(Array(try CBORSerializer().serializeToData(Empty())) == [0xA0])
     }
 
+    /// Compiles only while both are `Sendable`.
+    @Test func serializerAndDeserializerAreSendable() {
+      func send(_: some Sendable) {}
+      send(CBORSerializer())
+      send(CBORDeserializer())
+    }
+
     private func encode(_ value: any CommonSerializable) throws -> Data {
       func go<T: CommonSerializable>(_ value: T) throws -> Data { try CBORSerializer().serializeToData(value) }
       return try go(value)
