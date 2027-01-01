@@ -57,8 +57,9 @@ extension CBORValue {
     return output
   }
 
-  /// `Data` of `size` bytes that `fill` writes completely. Past a page the
-  /// bytes are not zeroed first, which `Data(count:)` would do.
+  /// `Data` of `size` bytes that `fill` writes completely.
+  ///
+  /// Past a page the bytes are not zeroed first, which `Data(count:)` would do.
   private static func makeData(size: Int, fill: (UnsafeMutablePointer<UInt8>) -> Void) -> Data {
     guard size > 0 else {
       var scratch: UInt8 = 0
@@ -201,8 +202,7 @@ extension CBORValue {
     }
   }
 
-  /// Writes the entries of `map` with their keys in bytewise order of the
-  /// keys' encodings: written as they come, then moved if they are out of order.
+  /// Writes the entries of `map` with their keys in bytewise order of the keys' encodings: written as they come, then moved if they are out of order.
   private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
     let start = output.offset
     var spans: [(key: Range<Int>, entry: Range<Int>)] = []
@@ -248,9 +248,9 @@ extension CBORValue {
     }
   }
 
-  /// The binary32 with exactly the value of `value` (NaN payload included), or
-  /// `nil` if there is none. A NaN is narrowed by its bits, because converting
-  /// a signaling NaN through `Float(_:)` quiets it.
+  /// The binary32 with exactly the value of `value` (NaN payload included), or `nil` if there is none.
+  ///
+  /// A NaN is narrowed by its bits, because converting a signaling NaN through `Float(_:)` quiets it.
   private static func single(exactly value: Double) -> Float? {
     guard value.isNaN else {
       let narrow = Float(value)
@@ -262,8 +262,7 @@ extension CBORValue {
     return Float(bitPattern: sign | 0x7F80_0000 | UInt32(truncatingIfNeeded: bits >> 29) & 0x7F_FFFF)
   }
 
-  /// The binary16 with exactly the value of `value` (NaN payload included), or
-  /// `nil` if there is none.
+  /// The binary16 with exactly the value of `value` (NaN payload included), or `nil` if there is none.
   private static func halfBits(of value: Float) -> UInt16? {
     let bits = value.bitPattern
     let sign = UInt16(bits >> 31) << 15

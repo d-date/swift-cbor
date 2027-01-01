@@ -21,8 +21,7 @@ import Testing
     let hex: String
     let value: CBORValue
     let encoding: Encoding
-    /// What ``CBORValue/description`` prints; the row's diagnostic column
-    /// unless a comment says otherwise.
+    /// What ``CBORValue/description`` prints; the row's diagnostic column unless a comment says otherwise.
     let diagnostic: String
     var testDescription: String { hex }
 
@@ -203,8 +202,7 @@ import Testing
     #expect(try CBORValue(decoding: hex(row.hex)).deterministicEncoding() == hex(row.hex))
   }
 
-  /// The value, the item decoded from the row's bytes and a raw item of those
-  /// bytes all print the row's diagnostic notation.
+  /// The value, the item decoded from the row's bytes and a raw item of those bytes all print the row's diagnostic notation.
   @Test(arguments: rows)
   func describes(row: Row) throws {
     #expect(row.value.description == row.diagnostic)
@@ -212,16 +210,14 @@ import Testing
     #expect(try CBORRawItem(hex(row.hex)).description == row.diagnostic)
   }
 
-  /// Appendix A writes 2^-14 as 0.00006103515625; the shortest spelling that
-  /// reads back takes an exponent, and both read as the same `Double`.
+  /// Appendix A writes 2^-14 as 0.00006103515625; the shortest spelling that reads back takes an exponent, and both read as the same `Double`.
   @Test func appendixASpellsTwoToTheMinus14WithoutAnExponent() {
     #expect(CBORValue.float(0x1p-14).description == "6.103515625e-5")
     #expect(Double("6.103515625e-5") == Double("0.00006103515625"))
     #expect(Double("6.103515625e-5") == 0x1p-14)
   }
 
-  /// Every binary16 decodes to the binary32 of the same value and is written
-  /// back in the same two bytes.
+  /// Every binary16 decodes to the binary32 of the same value and is written back in the same two bytes.
   @Test func everyHalfPrecisionPatternRoundTrips() throws {
     for pattern in 0...UInt16.max {
       let item = Data([0xF9, UInt8(pattern >> 8), UInt8(pattern & 0xFF)])

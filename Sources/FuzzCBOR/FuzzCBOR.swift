@@ -50,9 +50,7 @@ public func fuzzCBOR(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
   return 0
 }
 
-/// A sequence of one item is that item, and the sequence decoder fails on what the single-item one does, except
-/// empty input, the empty sequence, and trailing bytes, which it reads as more items. Its items, written one after
-/// another, read back.
+/// A sequence of one item is that item, and the sequence decoder fails on what the single-item one does, except empty input, the empty sequence, and trailing bytes, which it reads as more items. Its items, written one after another, read back.
 func checkSequence(_ bytes: Data, decoded: Result<CBORValue, CBORError>) {
   let items = Result { () throws(CBORError) in try [CBORValue](decodingSequence: bytes) }
   switch (decoded, items) {
@@ -70,10 +68,7 @@ func checkSequence(_ bytes: Data, decoded: Result<CBORValue, CBORError>) {
   }
 }
 
-/// Fed in two pieces, or a byte at a time, a sequence gives the items decoding it whole gives. Where that throws, the
-/// stream gives the items of the bytes before those it still holds, and those it holds start with the item that
-/// throws. It throws that item's error too, or waits where the item is cut short or holds a repeated key or invalid
-/// text, which are found by the time the item ends.
+/// Fed in two pieces, or a byte at a time, a sequence gives the items decoding it whole gives. Where that throws, the stream gives the items of the bytes before those it still holds, and those it holds start with the item that throws. It throws that item's error too, or waits where the item is cut short or holds a repeated key or invalid text, which are found by the time the item ends.
 func checkStream(_ bytes: Data, options: CBORDecodingOptions = CBORDecodingOptions()) {
   let whole = Result { () throws(CBORError) in try [CBORValue](decodingSequence: bytes, options: options) }
   let split = bytes.isEmpty ? 0 : Int(bytes[bytes.startIndex]) % (bytes.count + 1)

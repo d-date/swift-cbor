@@ -10,10 +10,7 @@
 
   /// The read position and the path of one document, shared by every deserializer of it.
   ///
-  /// The deserializers do not copy the input: they move `decoder` over it, and the checks of
-  /// `CBORValue(decoding:options:)` (well-formedness, UTF-8, the nesting limit, indefinite lengths, duplicate keys)
-  /// are made by that decoder's own routines as each item is read. What a type leaves unread is read and
-  /// checked when its container finishes.
+  /// The deserializers do not copy the input: they move `decoder` over it, and the checks of `CBORValue(decoding:options:)` (well-formedness, UTF-8, the nesting limit, indefinite lengths, duplicate keys) are made by that decoder's own routines as each item is read. What a type leaves unread is read and checked when its container finishes.
   struct CBORReader {
     enum Frame {
       case index(Int)
@@ -126,9 +123,7 @@
 
   /// One item of the input, read as the type the caller asks for.
   ///
-  /// A struct needs text keys; a dictionary may have keys of any type. An enum case is read as a one-entry
-  /// map from its name to a map of its associated values. Tags and simple values are refused, except the
-  /// bignum tags 2 and 3 where a 128-bit integer is asked for.
+  /// A struct needs text keys; a dictionary may have keys of any type. An enum case is read as a one-entry map from its name to a map of its associated values. Tags and simple values are refused, except the bignum tags 2 and 3 where a 128-bit integer is asked for.
   public struct CBORStreamDeserializer: CommonDeserializer, ~Escapable {
     public typealias StructDeserializer = CBORStreamDeserializer.DictionaryDeserializer
 
@@ -297,8 +292,11 @@
       }
     }
 
-    /// Rounded once from the number as read; refused, as the default is, when it overflows to
-    /// infinity or underflows to zero.
+    /// Reads the item as a `Float16`, rounded once from the number as read.
+    ///
+    /// - Parameter type: The type to read, `Float16`.
+    /// - Returns: The rounded number.
+    /// - Throws: A `DeserializationError`, as the default does, when the number overflows to infinity or underflows to zero.
     public consuming func deserialize(_ type: Float16.Type) throws(DeserializationError) -> Float16 {
       let result: Float16
       let source: Double
@@ -456,6 +454,7 @@
 
   extension CBORStreamDeserializer {
     /// The key of a struct field, as it lies in the input or, for an indefinite-length key, joined.
+    ///
     /// It points into the input, so it is non-escapable like the deserializer it came from.
     public struct FieldDeserializer: CommonFieldDeserializer, ~Escapable {
       let bytes: UnsafeRawBufferPointer

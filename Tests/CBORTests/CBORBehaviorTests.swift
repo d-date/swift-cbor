@@ -50,8 +50,7 @@ import Testing
     #expect(throws: CBORError.nestingTooDeep) { try CBORValue(decoding: Data(repeating: 0x81, count: 64) + hex("80")) }
   }
 
-  /// Every level counts 16,384 elements or entries, as many as the bytes after
-  /// it could hold, and the item inside the 64th level is too deep.
+  /// Every level counts 16,384 elements or entries, as many as the bytes after it could hold, and the item inside the 64th level is too deep.
   @Test func deepContainersCountingEveryByteLeftFailOnTheirDepth() {
     let arrays = Data((0..<64).flatMap { _ in [0x99, 0x40, 0x00] as [UInt8] }) + Data(count: 16_384)
     let maps = Data((0..<64).flatMap { _ in [0xB9, 0x40, 0x00, 0x00] as [UInt8] }) + Data(count: 32_768)
@@ -61,9 +60,7 @@ import Testing
     }
   }
 
-  /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes
-  /// and encodes a value at the default depth. Under WASI it runs on the main
-  /// stack, since wasip1 has no threads.
+  /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes and encodes a value at the default depth. Under WASI it runs on the main stack, since wasip1 has no threads.
   @Test func theDefaultDepthFitsASmallStack() async throws {
     let deepestArray = Data(repeating: 0x81, count: 63) + hex("80")
     let deepestMap = Data((0..<31).flatMap { _ in [0xA1, 0x00] }) + hex("a0")
@@ -159,8 +156,7 @@ import Testing
 
   // MARK: Keys and equality
 
-  /// Arrays, maps and tags as keys, in maps of 6 to 12 entries: either side
-  /// of the size at which a map indexes its keys.
+  /// Arrays, maps and tags as keys, in maps of 6 to 12 entries: either side of the size at which a map indexes its keys.
   @Test func containerKeysAreFoundAndRepeatsRefused() throws {
     let keys: [CBORValue] = [0, [1, 2], [1: [2]], "a", .tagged(1, .float(1.5)), .tagged(2, [3: 4])]
     let entries = keys.enumerated().map { ($1, CBORValue($0)) } + (6..<12).map { ([CBORValue($0)], CBORValue($0)) }
@@ -190,8 +186,7 @@ import Testing
     }
   }
 
-  /// 62 maps of eight entries, each the first key of the next, beside seven
-  /// tag keys. A repeated tag key at any level is still refused.
+  /// 62 maps of eight entries, each the first key of the next, beside seven tag keys. A repeated tag key at any level is still refused.
   @Test(arguments: [nil, 0, 61])
   func mapsNestedAsKeysBesideTagKeys(repeatingAt level: Int?) throws {
     var item: [UInt8] = [0x44, 1, 2, 3, 4]
@@ -229,8 +224,7 @@ import Testing
     #expect(CBORValue.float(1) != .unsigned(1))
   }
 
-  /// §5.6.1 as erratum 8589 corrects it: NaNs are equal when their signs and
-  /// their significands are, in any width.
+  /// §5.6.1 as erratum 8589 corrects it: NaNs are equal when their signs and their significands are, in any width.
   @Test func aNaNIsKnownByItsSignAndSignificand() throws {
     let positive = try ["f97e00", "fa7fc00000", "fb7ff8000000000000"].map { try CBORValue(decoding: hex($0)) }
     let negative = try ["f9fe00", "faffc00000", "fbfff8000000000000"].map { try CBORValue(decoding: hex($0)) }
@@ -416,8 +410,7 @@ import Testing
     #expect(try CBORRawItem([0xF6] as [UInt8]).bytes == hex("f6"))
   }
 
-  /// Input that breaks two rules, here a repeated key whose value is a stray
-  /// break, throws one case whether it is decoded or kept raw.
+  /// Input that breaks two rules, here a repeated key whose value is a stray break, throws one case whether it is decoded or kept raw.
   @Test(arguments: ["a2 01 00 01 ff", "bf 01 00 01 ff"])
   func aRawItemThrowsWhatDecodingThrows(item: String) {
     let bytes = hex(item.filter { $0 != " " })
@@ -447,8 +440,7 @@ import Testing
     #expect(CBORValue.raw(short) != .unsigned(1))
   }
 
-  /// `[1, {"b": h'…', "a": 0}]` encoded in `size` bytes, either side of the
-  /// 4096 bytes past which the output buffer is not zeroed first.
+  /// `[1, {"b": h'…', "a": 0}]` encoded in `size` bytes, either side of the 4096 bytes past which the output buffer is not zeroed first.
   @Test(arguments: [4095, 4096, 4097])
   func itemsAroundAPageAreWrittenByteForByte(size: Int) throws {
     let padding = Data((0..<size - 11).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) })

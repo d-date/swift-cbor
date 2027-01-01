@@ -2,8 +2,7 @@
   import CBOR
   import Serialization
 
-  /// The output buffer and the path of the value being written, shared by every
-  /// serializer of one document.
+  /// The output buffer and the path of the value being written, shared by every serializer of one document.
   @usableFromInline
   final class CBOROutput {
     @usableFromInline
@@ -19,8 +18,7 @@
       var frames: [Frame] = []
     }
 
-    /// Behind a pointer, because a stored property of a class is checked for overlapping access on every
-    /// use, which was a third of the time of writing a document.
+    /// Behind a pointer, because a stored property of a class is checked for overlapping access on every use, which was a third of the time of writing a document.
     @usableFromInline let state: UnsafeMutablePointer<State>
 
     @usableFromInline var bytes: GrowableSerializationBytes {
@@ -121,7 +119,9 @@
       }
     }
 
-    /// Writes a text string and returns the offset of its content.
+    /// Writes a text string.
+    ///
+    /// - Returns: The offset of the string's content.
     @discardableResult
     func writeText(_ span: UTF8Span) -> Int {
       writeHead(major: 3, UInt64(span.count))
@@ -173,12 +173,9 @@
     }
   }
 
-  /// A value slot of a CBOR document. Serializing into it writes one data item.
+  /// A value slot of a CBOR document.
   ///
-  /// Integers use the shortest head, floats keep their width, bytes are a byte string, and
-  /// a struct or dictionary is a map. An enum case is a one-entry map from the case name to a map of
-  /// its associated values, the way SerializationJSON writes it. A container whose size is not known
-  /// in advance is written with an indefinite length (RFC 8949 §3.2).
+  /// Serializing into it writes one data item. Integers use the shortest head, floats keep their width, bytes are a byte string, and a struct or dictionary is a map. An enum case is a one-entry map from the case name to a map of its associated values, the way SerializationJSON writes it. A container whose size is not known in advance is written with an indefinite length (RFC 8949 §3.2).
   public struct CBORDirectSerializer: CommonSerializer, ~Copyable {
     public typealias StructSerializer = DictionarySerializer
 
@@ -425,7 +422,9 @@
       }
     }
 
-    /// A byte string written in pieces. With no byte count up front, the pieces are gathered first.
+    /// A byte string written in pieces.
+    ///
+    /// With no byte count up front, the pieces are gathered first.
     public struct BytesSerializer: CommonBytesSerializer, ~Copyable {
       let output: CBOROutput
       let declared: Int?
