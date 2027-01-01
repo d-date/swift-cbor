@@ -216,7 +216,8 @@ import Testing
 
   /// A raw item that nests deeper than the default depth, which its creator
   /// allowed, prints in full, and on a 512 KB stack, since printing does not
-  /// recurse.
+  /// recurse. Under WASI both steps run on the main stack, since wasip1 has no
+  /// threads.
   @Test func aRawItemDeeperThanTheDefaultDepthPrintsInFull() async throws {
     let depth = 10_000
     let bytes = Data(repeating: 0x81, count: depth) + Data(repeating: 0xC1, count: depth) + hex("a0")
@@ -238,7 +239,11 @@ import Testing
     await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
       let thread = Thread { continuation.resume(returning: body()) }
       thread.stackSize = stackSize
-      thread.start()
+      #if os(WASI)
+        thread.main()
+      #else
+        thread.start()
+      #endif
     }
   }
 }
