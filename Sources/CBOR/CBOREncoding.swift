@@ -9,11 +9,11 @@ extension CBORValue {
   /// entries in the order the map holds them, `.float` in 4 bytes, `.double`
   /// in 8 and `.raw` items as they are. O(n) in the encoded size.
   public var encoded: Data {
-    let size = size(deterministic: false)
+    let size = size(.encoded)
     return Self.makeData(size: size) { base in
       var writer = CBORWriter(base)
-      // Only the deterministic mode throws.
-      try! write(to: &writer, deterministic: false)
+      // Only the deterministic form throws.
+      try! write(to: &writer, form: .encoded)
       precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
     }
   }
@@ -30,11 +30,11 @@ extension CBORValue {
   /// check it.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var failure: CBORError?
-    let size = size(deterministic: true)
+    let size = size(.deterministic)
     let output = Self.makeData(size: size) { base in
       var writer = CBORWriter(base)
       do throws(CBORError) {
-        try write(to: &writer, deterministic: true)
+        try write(to: &writer, form: .deterministic)
         precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
       } catch {
         failure = error
@@ -62,8 +62,20 @@ extension CBORValue {
     return Data(bytesNoCopy: base, count: size, deallocator: .custom { pointer, _ in pointer.deallocate() })
   }
 
-  /// The number of bytes `write` produces.
-  private func size(deterministic: Bool) -> Int {
+  /// Which encoding `size` and `write` produce. All three write the shortest
+  /// arguments and definite lengths; they differ in float widths, map order
+  /// and `.raw` checking only.
+  private enum Form {
+    case encoded  // `.float` in 4 bytes, `.double` in 8
+    case preferred  // floats in the shortest width that keeps the value
+    case deterministic  // preferred, with every map sorted and every `.raw` checked
+  }
+
+  /// The number of bytes `write` produces, which sorting keys does not change.
+  /// The children of a map that is not sorted take the same `form`, never a
+  /// fixed one, here and in `write`: `CBORWriter` does not check its bounds,
+  /// so a float sized narrower than it is written runs past the buffer.
+  private func size(_ form: Form) -> Int {
     switch self {
     case .unsigned(let value), .negative(let value):
       Self.headSize(value)
@@ -72,21 +84,21 @@ extension CBORValue {
     case .text(let value):
       Self.headSize(UInt64(value.utf8.count)) + value.utf8.count
     case .array(let elements):
-      elements.reduce(Self.headSize(UInt64(elements.count))) { $0 + $1.size(deterministic: deterministic) }
+      elements.reduce(Self.headSize(UInt64(elements.count))) { $0 + $1.size(form) }
     case .map(let map):
       map.reduce(Self.headSize(UInt64(map.count))) {
-        $0 + $1.key.size(deterministic: deterministic) + $1.value.size(deterministic: deterministic)
+        $0 + $1.key.size(form) + $1.value.size(form)
       }
     case .tagged(let tag, let value):
-      Self.headSize(tag) + value.size(deterministic: deterministic)
+      Self.headSize(tag) + value.size(form)
     case .simple(let value):
       Self.headSize(UInt64(value.rawValue))
     case .bool, .null, .undefined:
       1
     case .float(let value):
-      deterministic ? (Self.halfBits(of: value) == nil ? 5 : 3) : 5
+      form == .encoded ? 5 : (Self.halfBits(of: value) == nil ? 5 : 3)
     case .double(let value):
-      if deterministic, let narrow = Self.single(exactly: value) {
+      if form != .encoded, let narrow = Self.single(exactly: value) {
         Self.halfBits(of: narrow) == nil ? 5 : 3
       } else {
         9
@@ -110,7 +122,9 @@ extension CBORValue {
     }
   }
 
-  private func write(to output: inout CBORWriter, deterministic: Bool) throws(CBORError) {
+  /// Writes the `size(form)` bytes of the item. The children of a map that is
+  /// not sorted take the same `form`, never a fixed one, as in `size`.
+  private func write(to output: inout CBORWriter, form: Form) throws(CBORError) {
     switch self {
     case .unsigned(let value):
       output.writeHead(majorType: 0, argument: value)
@@ -127,21 +141,21 @@ extension CBORValue {
     case .array(let elements):
       output.writeHead(majorType: 4, argument: UInt64(elements.count))
       for element in elements {
-        try element.write(to: &output, deterministic: deterministic)
+        try element.write(to: &output, form: form)
       }
     case .map(let map):
       output.writeHead(majorType: 5, argument: UInt64(map.count))
-      if deterministic {
+      if form == .deterministic {
         try Self.writeSorted(map, to: &output)
       } else {
         for entry in map {
-          try entry.key.write(to: &output, deterministic: false)
-          try entry.value.write(to: &output, deterministic: false)
+          try entry.key.write(to: &output, form: form)
+          try entry.value.write(to: &output, form: form)
         }
       }
     case .tagged(let tag, let value):
       output.writeHead(majorType: 6, argument: tag)
-      try value.write(to: &output, deterministic: deterministic)
+      try value.write(to: &output, form: form)
     case .simple(let value):
       output.writeHead(majorType: 7, argument: UInt64(value.rawValue))
     case .bool(let value):
@@ -151,9 +165,9 @@ extension CBORValue {
     case .undefined:
       output.append(0xF7)
     case .float(let value):
-      deterministic ? Self.writeShortest(value, to: &output) : Self.writeSingle(value, to: &output)
+      form == .encoded ? Self.writeSingle(value, to: &output) : Self.writeShortest(value, to: &output)
     case .double(let value):
-      if !deterministic {
+      if form == .encoded {
         output.append(0xFB)
         output.appendBigEndian(value.bitPattern)
       } else if let narrow = Self.single(exactly: value) {
@@ -163,7 +177,7 @@ extension CBORValue {
         output.appendBigEndian(value.bitPattern)
       }
     case .raw(let item):
-      if deterministic {
+      if form == .deterministic {
         guard try CBORValue(decoding: item.bytes).deterministicEncoding() == item.bytes else {
           throw .notDeterministic
         }
@@ -180,9 +194,9 @@ extension CBORValue {
     spans.reserveCapacity(map.count)
     for entry in map {
       let begin = output.offset
-      try entry.key.write(to: &output, deterministic: true)
+      try entry.key.write(to: &output, form: .deterministic)
       let keyEnd = output.offset
-      try entry.value.write(to: &output, deterministic: true)
+      try entry.value.write(to: &output, form: .deterministic)
       spans.append((begin..<keyEnd, begin..<output.offset))
     }
     let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
@@ -262,7 +276,7 @@ extension CBORValue {
   }
 }
 
-/// Writes into a buffer that `size(deterministic:)` has sized exactly.
+/// Writes into a buffer that `size(_:)` has sized exactly.
 private struct CBORWriter {
   let base: UnsafeMutablePointer<UInt8>
   var offset = 0
