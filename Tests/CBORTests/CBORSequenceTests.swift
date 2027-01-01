@@ -234,14 +234,19 @@ import Testing
     #expect(throws: CBORError.invalidUTF8) { try decoder.next() }
   }
 
-  /// The decoder does not skip an item it rejects, even one whose end it found: the items after it are not read.
-  @Test func aRejectedItemIsNotSkipped() throws {
+  /// The decoder does not skip an item it rejects, even one whose end it found: `01 02` after it, which decode, are not
+  /// read. It throws again whether bytes follow the item or the item ends the input.
+  @Test(arguments: [
+    ("62 c3 28 01 02", CBORError.invalidUTF8), ("62 c3 28", .invalidUTF8), ("a2 01 00 01 00", .duplicateMapKey),
+  ])
+  func aRejectedItemIsNotSkipped(items: String, error: CBORError) throws {
     #expect(try sequence("01 02") == [1, 2])
+    let bytes = hex(items.filter { $0 != " " })
     var decoder = CBORSequenceDecoder()
-    decoder.append(hex("62c3280102"))
-    #expect(throws: CBORError.invalidUTF8) { try decoder.next() }
-    #expect(throws: CBORError.invalidUTF8) { try decoder.next() }
-    #expect(decoder.bufferedByteCount == 5)
+    decoder.append(bytes)
+    #expect(throws: error) { try decoder.next() }
+    #expect(throws: error) { try decoder.next() }
+    #expect(decoder.bufferedByteCount == bytes.count)
   }
 
   /// One item from `next()` does not mean the bytes held one item: the caller checks that none are left, which
