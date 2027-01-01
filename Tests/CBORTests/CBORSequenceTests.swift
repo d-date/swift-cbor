@@ -198,6 +198,24 @@ import Testing
     #expect(throws: error) { try decoder.next() }
   }
 
+  /// A fault inside an item that has not ended, with no count in the way, throws as soon as its bytes are in, not
+  /// once the item would end: nesting too deep, a break where an indefinite map's value goes, a two-byte simple value
+  /// below 32, and a chunk of an indefinite-length string that is itself indefinite or of another type.
+  @Test(arguments: [
+    ("81 81", 1, CBORError.nestingTooDeep),
+    ("82 bf 01 ff", CBORDecodingOptions.defaultMaxDepth, .malformed("Break outside an indefinite-length item")),
+    ("82 f8 10", CBORDecodingOptions.defaultMaxDepth, .malformed("Simple value 16 must use the one-byte form")),
+    ("5f 5f", CBORDecodingOptions.defaultMaxDepth, .malformed("Chunk of an indefinite-length string is not a definite string of its type")),
+    ("5f 61", CBORDecodingOptions.defaultMaxDepth, .malformed("Chunk of an indefinite-length string is not a definite string of its type")),
+  ])
+  func aFaultBeforeTheItemEndsThrowsOnceItsBytesAreIn(items: String, maxDepth: Int, error: CBORError) throws {
+    let options = CBORDecodingOptions(maxDepth: maxDepth)
+    #expect(throws: error) { try sequence(items, options) }
+    var decoder = CBORSequenceDecoder(options: options)
+    decoder.append(hex(items.filter { $0 != " " }))
+    #expect(throws: error) { try decoder.next() }
+  }
+
   /// A count no input could hold waits however many bytes follow, a break among them, as a length that never arrives
   /// does: the caller's bound on ``CBORSequenceDecoder/bufferedByteCount`` ends it.
   @Test func aCountNoInputCouldHoldWaits() throws {
