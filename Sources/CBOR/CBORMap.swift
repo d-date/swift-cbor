@@ -166,8 +166,10 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   /// and returns its value, or returns `nil` if the map has no such key, as
   /// for a key that holds a `.raw` item. The other entries keep their order.
   ///
-  /// O(n): the entries after the removed one move up, and in a map of more
-  /// than 8 entries their keys are hashed again to record where they are.
+  /// O(n): the entries after the removed one move up. While the map keeps more
+  /// than 8 entries their keys are hashed again to record where they are. A
+  /// map that drops to 8 entries hashes all 8 keys if one of them is an
+  /// array, a map or a tag, and none otherwise.
   @discardableResult
   public mutating func removeValue(forKey key: CBORValue) -> CBORValue? {
     guard let position = position(of: key) else { return nil }
