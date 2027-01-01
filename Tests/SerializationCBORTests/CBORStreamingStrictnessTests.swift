@@ -5,8 +5,7 @@
   import SerializationCBOR
   import Testing
 
-  /// The reader walks the input where it lies, so these feed it what `CBORValue(decoding:options:)` accepts
-  /// and refuses and expect the same verdict.
+  /// The reader walks the input where it lies, so these feed it what `CBORValue(decoding:options:)` accepts and refuses and expect the same verdict.
   @Suite struct CBORStreamingStrictnessTests {
     private func throughReader<T: CommonDeserializable>(_ type: T.Type, _ data: [UInt8], _ options: CBORDecodingOptions = CBORDecodingOptions()) throws -> T {
       try CBORDeserializer(options: options).deserialize(type, from: Data(data))

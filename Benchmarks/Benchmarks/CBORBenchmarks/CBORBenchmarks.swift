@@ -4,8 +4,7 @@ import CBOR
 import Foundation
 import Synchronization
 
-/// What every library must read out of a workload: the bytes, the number of items in the tree,
-/// and what a decode returns. A library that disagrees is not decoding the same data.
+/// What every library must read out of a workload: the bytes, the number of items in the tree, and what a decode returns. A library that disagrees is not decoding the same data.
 struct Expectation: Equatable {
   var digest: UInt64
   var items: Int
@@ -26,8 +25,7 @@ extension Workload {
   }
 }
 
-/// Work and error counts of one benchmark, printed to stderr once it has run so that a benchmark
-/// that does nothing, or fails, shows.
+/// Work and error counts of one benchmark, printed to stderr once it has run so that a benchmark that does nothing, or fails, shows.
 final class Tally: Sendable {
   let runs = Atomic(0)
   let work = Atomic(0)
@@ -41,8 +39,7 @@ final class Tally: Sendable {
 
 struct WrongLength: Error {}
 
-/// Builds a candidate on first use, inside the benchmark, so that listing benchmarks costs nothing
-/// and a process that runs one benchmark holds the data of that one workload only.
+/// Builds a candidate on first use, inside the benchmark, so that listing benchmarks costs nothing and a process that runs one benchmark holds the data of that one workload only.
 final class Lazy<C: Candidate> {
   let workload: Workload
   private var candidate: C?
@@ -72,8 +69,7 @@ final class Lazy<C: Candidate> {
     return built
   }
 
-  /// `count` if it is the length of the workload's input. The fixtures are already in Core
-  /// Deterministic Encoding, so every library writes them back at that length in both modes.
+  /// `count` if it is the length of the workload's input. The fixtures are already in Core Deterministic Encoding, so every library writes them back at that length in both modes.
   func written(_ count: Int) throws -> Int {
     guard count == inputLength else { throw WrongLength() }
     return count

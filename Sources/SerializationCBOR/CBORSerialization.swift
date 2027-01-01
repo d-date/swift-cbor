@@ -20,6 +20,9 @@
     }
 
     /// Writes `value` with every tag, simple value and raw item kept, which the generic path cannot.
+    ///
+    /// - Parameter value: The value to write.
+    /// - Returns: The encoding of `value`.
     public func serialize(_ value: CBORValue) throws(SerializationError) -> GrowableSerializationBytes {
       var bytes = GrowableSerializationBytes()
       let encoded = value.encoded
@@ -85,6 +88,12 @@
     }
 
     /// Reads `data` as the item it is, tags and simple values included.
+    ///
+    /// - Parameters:
+    ///   - type: The type to read, `CBORValue`.
+    ///   - data: The bytes to read.
+    /// - Returns: The decoded item.
+    /// - Throws: A `DeserializationError` made from the `CBORError` that decoding `data` throws.
     public func deserialize(_ type: CBORValue.Type, from data: Data) throws(DeserializationError) -> CBORValue {
       do throws(CBORError) {
         return try CBORValue(decoding: data, options: options)
@@ -94,6 +103,12 @@
     }
 
     /// Reads `bytes` as the item they are, tags and simple values included.
+    ///
+    /// - Parameters:
+    ///   - type: The type to read, `CBORValue`.
+    ///   - bytes: The bytes to read.
+    /// - Returns: The decoded item.
+    /// - Throws: A `DeserializationError` made from the `CBORError` that decoding `bytes` throws.
     public func deserialize(_ type: CBORValue.Type, from bytes: RawSpan) throws(DeserializationError) -> CBORValue {
       try bytes.withUnsafeBytes { (buffer) throws(DeserializationError) in
         do throws(CBORError) {
