@@ -5,10 +5,9 @@
 #endif
 
 extension CBORValue {
-  /// The item with definite lengths and the shortest argument encodings, map
-  /// entries in the order the map holds them, `.float` in 4 bytes, `.double`
-  /// in 8 and `.raw` items as they are. O(n) in the encoded size.
-  /// ``preferredEncoding`` writes floats in their shortest width instead.
+  /// The item with definite lengths and the shortest argument encodings, map entries in the order the map holds them, ``float(_:)`` in 4 bytes, ``double(_:)`` in 8 and ``raw(_:)`` items as they are.
+  ///
+  /// O(n) in the encoded size. ``preferredEncoding`` writes floats in their shortest width instead.
   public var encoded: Data {
     let size = size(.encoded)
     return Self.makeData(size: size) { base in
@@ -19,19 +18,11 @@ extension CBORValue {
     }
   }
 
-  /// The item in preferred serialization (RFC 8949 §4.1): definite lengths,
-  /// the shortest arguments, floating-point numbers in the shortest of 2, 4
-  /// and 8 bytes that keeps the value, map entries in the order the map holds
-  /// them and `.raw` items as they are. O(n) in the encoded size.
+  /// The item in preferred serialization (RFC 8949 §4.1): definite lengths, the shortest arguments, floating-point numbers in the shortest of 2, 4 and 8 bytes that keeps the value, map entries in the order the map holds them and ``raw(_:)`` items as they are.
   ///
-  /// A NaN keeps its sign and payload, so it takes a shorter width only when
-  /// the low bits that width drops are zero. Tags are written as they are: a
-  /// bignum (tag 2 or 3) keeps its leading zeros and is not rewritten as an
-  /// integer, as §3.4.3 would have a protocol that uses bignums do.
-  /// ``deterministicEncoding()`` differs only in sorting the keys of every
-  /// map and checking `.raw` items, so it is as long whenever it does not
-  /// throw. Apart from rules that a tag's own definition adds, bytes are in
-  /// this form when `try CBORValue(decoding: bytes).preferredEncoding == bytes`.
+  /// O(n) in the encoded size.
+  ///
+  /// A NaN keeps its sign and payload, so it takes a shorter width only when the low bits that width drops are zero. Tags are written as they are: a bignum (tag 2 or 3) keeps its leading zeros and is not rewritten as an integer, as §3.4.3 would have a protocol that uses bignums do. ``deterministicEncoding()`` differs only in sorting the keys of every map and checking ``raw(_:)`` items, so it is as long whenever it does not throw. Apart from rules that a tag's own definition adds, bytes are in this form when `try CBORValue(decoding: bytes).preferredEncoding == bytes`.
   public var preferredEncoding: Data {
     let size = size(.preferred)
     return Self.makeData(size: size) { base in
@@ -42,22 +33,14 @@ extension CBORValue {
     }
   }
 
-  /// The item in Core Deterministic Encoding (RFC 8949 §4.2.1): shortest
-  /// arguments, floating-point numbers in the shortest of 2, 4 and 8 bytes
-  /// that keeps the value, and the keys of every map sorted by the bytewise
-  /// lexicographic order of their own deterministic encodings. O(n) in the
-  /// encoded size, plus the sort of each map's keys.
+  /// The item in Core Deterministic Encoding (RFC 8949 §4.2.1): shortest arguments, floating-point numbers in the shortest of 2, 4 and 8 bytes that keeps the value, and the keys of every map sorted by the bytewise lexicographic order of their own deterministic encodings.
   ///
-  /// Tags are written as they are: a bignum (tag 2 or 3) keeps its leading
-  /// zeros and is not made an integer. Apart from rules that a tag's own
-  /// definition adds, such as those of §3.4.3 for bignums, bytes are in this
-  /// encoding when
-  /// `try CBORValue(decoding: bytes).deterministicEncoding() == bytes`.
+  /// O(n) in the encoded size, plus the sort of each map's keys.
   ///
-  /// Throws ``CBORError/notDeterministic`` if a `.raw` item is not itself in
-  /// this form, and ``CBORError/nestingTooDeep`` if one nests deeper than
-  /// ``CBORDecodingOptions/defaultMaxDepth``, the depth it is read back at to
-  /// check it.
+  /// Tags are written as they are: a bignum (tag 2 or 3) keeps its leading zeros and is not made an integer. Apart from rules that a tag's own definition adds, such as those of §3.4.3 for bignums, bytes are in this encoding when `try CBORValue(decoding: bytes).deterministicEncoding() == bytes`.
+  ///
+  /// - Returns: The item in Core Deterministic Encoding.
+  /// - Throws: ``CBORError/notDeterministic`` if a ``raw(_:)`` item is not itself in this form, and ``CBORError/nestingTooDeep`` if one nests deeper than ``CBORDecodingOptions/defaultMaxDepth``, the depth it is read back at to check it.
   public func deterministicEncoding() throws(CBORError) -> Data {
     var failure: CBORError?
     let size = size(.deterministic)
@@ -92,9 +75,9 @@ extension CBORValue {
     return Data(bytesNoCopy: base, count: size, deallocator: .custom { pointer, _ in pointer.deallocate() })
   }
 
-  /// Which encoding `size` and `write` produce. All three write the shortest
-  /// arguments and definite lengths; they differ in float widths, map order
-  /// and `.raw` checking only.
+  /// Which encoding `size` and `write` produce.
+  ///
+  /// All three write the shortest arguments and definite lengths; they differ in float widths, map order and ``raw(_:)`` checking only.
   private enum Form {
     case encoded  // `.float` in 4 bytes, `.double` in 8
     case preferred  // floats in the shortest width that keeps the value
@@ -102,9 +85,10 @@ extension CBORValue {
   }
 
   /// The number of bytes `write` produces, which sorting keys does not change.
-  /// The children of a map that is not sorted take the same `form`, never a
-  /// fixed one, here and in `write`: `CBORWriter` does not check its bounds,
-  /// so a float sized narrower than it is written runs past the buffer.
+  ///
+  /// The children of a map that is not sorted take the same `form`, never a fixed one, here and in `write`: `CBORWriter` does not check its bounds, so a float sized narrower than it is written runs past the buffer.
+  ///
+  /// - Returns: The number of bytes `write` produces.
   private func size(_ form: Form) -> Int {
     switch self {
     case .unsigned(let value), .negative(let value):
@@ -152,8 +136,9 @@ extension CBORValue {
     }
   }
 
-  /// Writes the `size(form)` bytes of the item. The children of a map that is
-  /// not sorted take the same `form`, never a fixed one, as in `size`.
+  /// Writes the `size(form)` bytes of the item.
+  ///
+  /// The children of a map that is not sorted take the same `form`, never a fixed one, as in `size`.
   private func write(to output: inout CBORWriter, form: Form) throws(CBORError) {
     switch self {
     case .unsigned(let value):

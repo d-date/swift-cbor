@@ -11,8 +11,7 @@ import Testing
     case both
     /// `encoded` only: the row spells a float wider than it needs.
     case wide
-    /// `preferredEncoding` and `deterministicEncoding()`: the row holds a
-    /// half-precision float.
+    /// `preferredEncoding` and `deterministicEncoding()`: the row holds a half-precision float.
     case shortest
     /// None of them: the row is indefinite-length.
     case decodeOnly
@@ -183,8 +182,7 @@ import Testing
     #expect(try CBORValue(decoding: hex(row.hex)).preferredEncoding == hex(row.hex))
   }
 
-  /// A float the row spells wide is written in the width of the row that
-  /// spells it shortest.
+  /// A float the row spells wide is written in the width of the row that spells it shortest.
   @Test(arguments: rows.filter { $0.encoding == .wide })
   func narrowsWideFloats(row: Row) throws {
     let shortest = try #require(Self.rows.first { $0.encoding == .shortest && $0.diagnostic == row.diagnostic })

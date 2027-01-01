@@ -5,8 +5,7 @@ import Testing
 
 /// `preferredEncoding`, RFC 8949 §4.1.
 @Suite struct CBORPreferredEncodingTests {
-  /// The shortest width that keeps the value, the sign and the NaN payload;
-  /// RFC 8949 §4.1's 5.5 and 5555.5 and §4.2.1's 1000000.5 among them.
+  /// The shortest width that keeps the value, the sign and the NaN payload; RFC 8949 §4.1's 5.5 and 5555.5 and §4.2.1's 1000000.5 among them.
   static let floats: [(CBORValue, String)] =
     CBORBehaviorTests.shortestFloats + [
       (.float(0), "f90000"),
@@ -43,8 +42,7 @@ import Testing
     #expect(try value.deterministicEncoding() == hex(expected))
   }
 
-  /// Every binary16, held as a `.float` or as a `.double`, is written in its
-  /// own two bytes.
+  /// Every binary16, held as a `.float` or as a `.double`, is written in its own two bytes.
   @Test func everyHalfIsWrittenAsAHalf() {
     for pattern in 0...UInt16.max {
       let float = CBORValueDecoder.float(halfBits: pattern)
@@ -72,8 +70,7 @@ import Testing
     #expect(CBORValue.tagged(1, value).encoded == hex("c1a202fb3ff800000000000001a1fb3fe0000000000000fb4004000000000000"))
   }
 
-  /// The check the documentation gives: decoding and writing back. Map order
-  /// and the rules a tag adds are not part of it.
+  /// The check the documentation gives: decoding and writing back. Map order and the rules a tag adds are not part of it.
   @Test(arguments: [
     ("f97e01", true), ("fa7fc00001", true), ("fb7ff8000000000001", true), ("a202010101", true), ("c2420005", true),
     ("1801", false), ("fa3f800000", false), ("fb3ff0000000000000", false), ("fa7fc02000", false), ("9f01ff", false),
@@ -83,8 +80,7 @@ import Testing
     #expect(try (CBORValue(decoding: hex(item)).preferredEncoding == hex(item)) == isPreferred)
   }
 
-  /// §4.1 leaves the preference unenforced, so `.raw` is written as it is,
-  /// as ``CBORValue/encoded`` writes it.
+  /// §4.1 leaves the preference unenforced, so `.raw` is written as it is, as ``CBORValue/encoded`` writes it.
   @Test func rawItemsAreWrittenAsTheyAre() throws {
     for item in ["a203040102", "1801", "9fff", "fa3f800000", "fb7ff8000000000000"] {
       let raw = try CBORRawItem(hex(item))
@@ -111,8 +107,7 @@ import Testing
     #expect(value.encoded.count == 18003)
   }
 
-  /// Preferred serialization is `encoded` with the shortest floats and
-  /// `deterministicEncoding()` without the sorting.
+  /// Preferred serialization is `encoded` with the shortest floats and `deterministicEncoding()` without the sorting.
   @Test func generatedItemsMatchTheOtherEncodings() throws {
     var generator = CBORBehaviorTests.SplitMix64(seed: 0x0CB0_8949_0401)
     for _ in 0..<2000 {
