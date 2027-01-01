@@ -21,6 +21,39 @@ decoded.mapValue?[1]?.intValue  // 2
 - `description` prints a value in diagnostic notation (§8), such as `{1: h'01ff', "a": [2.5, null]}`, escaped to ASCII so that it is safe in a log or a terminal.
 - Decoding takes `Data`, `[UInt8]` or any `ContiguousBytes` and reads the bytes where they are.
 - Decoding throws `CBORError`; trailing bytes after the item are an error.
+- Several items back to back are a CBOR Sequence ([RFC 8742](https://www.rfc-editor.org/rfc/rfc8742)): `[CBORValue](decodingSequence:)` reads one in memory, and `CBORSequenceDecoder` reads one as it arrives.
+
+## CBOR Sequences
+
+A CBOR Sequence is zero or more items written back to back, such as an `application/cbor-seq` body. One that is all in memory decodes to an array of its items:
+
+```swift
+let items = try [CBORValue](decodingSequence: payload)
+```
+
+`CBORSequenceDecoder` reads one as it arrives. Bound the bytes it holds, and check that none are left when the input ends:
+
+```swift
+var decoder = CBORSequenceDecoder()
+for try await chunk in chunks {
+  decoder.append(chunk)
+  while let item = try decoder.next() { handle(item) }
+  guard decoder.bufferedByteCount <= 1 << 20 else { throw TooLarge() }
+}
+guard decoder.bufferedByteCount == 0 else { throw CBORError.truncated }
+```
+
+To write a sequence, append each item's `encoded`. RFC 8742 §4.2 suggests showing a sequence as an array:
+
+```swift
+let items: [CBORValue] = [1, [2, 3], "a"]
+let bytes = items.reduce(into: Data()) { $0 += $1.encoded }  // 01 82 02 03 61 61
+CBORValue.array(items).description                           // [1, [2, 3], "a"]
+```
+
+- A sequence cannot tell an item missing whole from its end, so a protocol checks the count or the fields it needs.
+- `nil` from `next()` means "not yet", not "the end". A sequence has no end marker, so the transport says when it ends, and `bufferedByteCount == 0` then shows that no item was cut short.
+- The one-item entry points still reject trailing bytes. Where exactly one item is expected, decode it with `CBORValue(decoding:)`, not with one call to `next()`.
 
 ## Installation
 

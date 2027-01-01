@@ -22,6 +22,7 @@ decoded.mapValue?[1]?.intValue  // 2
 - ``CBORDecodingOptions`` sets the nesting limit and whether indefinite lengths are read.
 - ``CBORValue/deterministicEncoding()`` writes Core Deterministic Encoding (§4.2.1).
 - Decoding throws ``CBORError``, and bytes left over after the item are an error.
+- A CBOR Sequence (RFC 8742), items written back to back, decodes with ``Swift/Array/init(decodingSequence:options:)`` when it is all in memory and with ``CBORSequenceDecoder`` as it arrives. To write one, append each item's ``CBORValue/encoded``. RFC 8742 §4.2 suggests showing a sequence as an array, which `CBORValue.array(items).description` prints.
 
 ## Topics
 
@@ -45,6 +46,11 @@ decoded.mapValue?[1]?.intValue  // 2
 
 - ``CBORDecodingOptions``
 - ``CBORError``
+
+### Sequences
+
+- ``Swift/Array/init(decodingSequence:options:)``
+- ``CBORSequenceDecoder``
 
 ### Diagnostic notation
 
