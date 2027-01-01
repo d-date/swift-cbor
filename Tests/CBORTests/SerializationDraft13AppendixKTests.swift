@@ -240,7 +240,7 @@ import Testing
     ),
   ]
 
-  /// Where swift-cbor and the draft part, by general serialization: the value the input decodes to and what `deterministicEncoding()` writes for it, which is not the example's deterministic serialization. Each entry is a point to review when the draft becomes an RFC.
+  /// Where swift-cbor and the draft part, by general serialization: the value the input decodes to and what `deterministicEncoding()` and `preferredEncoding` write for it, which is neither the example's deterministic serialization nor one of its preferred-plus serializations. Each entry is a point to review when the draft becomes an RFC.
   static let knownDifferences: [String: (decoded: CBORValue, written: String)] = [
     // A bignum in the range of major types 0 and 1. The draft makes it the
     // integer (§4.1 item 5, §4.2 item 5); swift-cbor keeps tags 2 and 3 as
@@ -258,7 +258,7 @@ import Testing
     "c34c000000010000000000000000": (.tagged(3, .bytes(hex("000000010000000000000000"))), "c34c000000010000000000000000"),  // negative_bignum
     "c35f450000000001480000000000000000ff": (.tagged(3, .bytes(hex("00000000010000000000000000"))), "c34d00000000010000000000000000"),  // negative_bignum
     // A NaN with a payload. It decodes with the payload, as K.2 asks of
-    // general serialization. The draft has no deterministic serialization of
+    // general serialization. The draft has no preferred-plus or deterministic serialization of
     // it (§4.1 item 4: reject it or write f97e00); swift-cbor writes the
     // shortest width that keeps its sign and payload (RFC 8949 §4.1, §4.2.1).
     "f97dff": (nanPayload, "f97dff"),
@@ -276,18 +276,20 @@ import Testing
     #expect(try CBORValue(decoding: decoded.encoded) == decoded)
   }
 
-  /// The decoded input, written again, is the example's deterministic serialization, unless it is a known difference.
+  /// The decoded input, written again, is the example's deterministic serialization from `deterministicEncoding()` and one of its preferred-plus serializations from `preferredEncoding`, unless it is a known difference.
   @Test(arguments: inputs)
   func reencodes(input: Input) throws {
     let decoded = try CBORValue(decoding: hex(input.hex))
     Self.expect(try decoded.deterministicEncoding(), in: input.example.deterministic, for: input)
+    Self.expect(decoded.preferredEncoding, in: input.example.preferredPlus, for: input)
   }
 
-  /// K.1.1: `encoded` writes each value as one of the general serializations and `deterministicEncoding()` as the deterministic one.
+  /// K.1.1: `encoded` writes each value as one of the general serializations, `preferredEncoding` as one of the preferred-plus serializations, and `deterministicEncoding()` as the deterministic one.
   @Test(arguments: examples)
   func encodes(example: Example) throws {
     for value in example.values {
       #expect(example.general.map(hex).contains(value.encoded))
+      #expect(example.preferredPlus.map(hex).contains(value.preferredEncoding))
       #expect(try example.deterministic.map(hex).contains(value.deterministicEncoding()))
     }
   }
