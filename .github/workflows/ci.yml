@@ -56,8 +56,34 @@ jobs:
         with:
           swift-version: "6.4.4"
           swift-sdks: wasm
-      - name: Build for WASI
-        run: swift build --build-tests --swift-sdk swift-6.4.4-RELEASE_wasm --traits Serialization
+      # swift test runs each test runner in the toolchain's WasmKit, which preopens only ".". The
+      # fuzz corpus replay reads files at #filePath, so the checkout is preopened at its absolute
+      # path too. The deep-nesting tests overflow the default stacks (the linker's is 128 KB). The
+      # 20,001-level raw item passed with 16 MB of the linker's stack and 128 MB of WasmKit's and
+      # failed with 4 MB and 64 MB, so both get four times the size that passed.
+      - name: Test under WASI
+        run: |
+          set -o pipefail
+          jq -n --arg dir "$PWD" '{
+            schemaVersion: "1.0",
+            linker: {extraCLIOptions: ["-z", "stack-size=67108864"]},
+            testRunner: {extraCLIOptions: ["--stack-size", "536870912", "--dir", $dir]}
+          }' > "$RUNNER_TEMP/wasi-toolset.json"
+          swift test --swift-sdk swift-6.4.4-RELEASE_wasm --toolset "$RUNNER_TEMP/wasi-toolset.json" \
+            --traits Serialization 2>&1 | tee "$RUNNER_TEMP/wasi-test.log"
+      # A test that waits for a thread never resumes under WASI, which has none; its runner then
+      # exits 0 without Swift Testing's summary, and swift test still passes.
+      - name: Check that every test runner passed in full
+        run: |
+          log="$RUNNER_TEMP/wasi-test.log"
+          runners=$(swift package describe --type json | jq '[.targets[] | select(.type == "test")] | length')
+          started=$(grep -c 'Test run started\.$' "$log" || true)
+          passed=$(grep -cE 'Test run with [1-9][0-9]* tests? in [0-9]+ suites? passed after' "$log" || true)
+          echo "$runners test targets, $started test runs started, $passed passed"
+          if [ "$passed" != "$runners" ]; then
+            echo "::error::Every test runner must end with Swift Testing's \"Test run with N tests ... passed\" summary"
+            exit 1
+          fi
 
   benchmarks:
     timeout-minutes: 30
