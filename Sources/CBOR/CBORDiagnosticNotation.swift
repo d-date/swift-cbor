@@ -15,11 +15,13 @@ extension CBORValue: CustomStringConvertible {
   ///
   /// - Integers are decimal, `-18446744073709551616` included.
   /// - Byte strings are lowercase hex, `h'0102ff'`.
-  /// - Text is in double quotes with JSON's escapes, and every scalar outside
-  ///   printable ASCII is `\u` and four lowercase hex digits, a surrogate pair
-  ///   above U+FFFF: `"\u00fc"`, `"\ud800\udd51"`. The text is therefore ASCII
-  ///   and exact, and safe to write to a log or a terminal: no control or
-  ///   bidirectional character reaches it.
+  /// - Text is in double quotes. `"` and `\` print as `\"` and `\\`, the
+  ///   controls that JSON gives a short escape as `\b`, `\f`, `\n`, `\r` and
+  ///   `\t`, and every other scalar outside printable ASCII as `\u` and four
+  ///   lowercase hex digits, a surrogate pair above U+FFFF: `"\u00fc"`,
+  ///   `"\ud800\udd51"`. The text is therefore ASCII and exact, and safe to
+  ///   write to a log or a terminal: no control or bidirectional character
+  ///   reaches it.
   /// - A float is the shortest decimal that reads back as the same `Double`,
   ///   a `.float` converted to `Double` first, and always reads as a float:
   ///   `1.0`, `1.0e+300`, `5.960464477539063e-8`, `-0.0`. Infinities are

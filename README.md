@@ -135,7 +135,7 @@ The promise does not cover these parts:
 - The `SerializationCBOR` module and the `Serialization` trait. They follow swift-serialization, which is 0.x, so a minor release can change them until swift-serialization reaches 1.0.
 - The test, fuzz and benchmark targets.
 - Symbols whose names start with an underscore, and `@_spi` symbols.
-- The text of error descriptions, and of the message that `CBORError.malformed` carries.
+- The text of error descriptions, of the message that `CBORError.malformed` carries, and of the diagnostic notation that `description` prints. That text stays valid §8 notation of the value.
 - The exact bytes that `encoded` writes, beyond what its documentation promises. `deterministicEncoding()` writes the bytes that RFC 8949 §4.2.1 fixes.
 
 A minor release can add cases to `CBORError`, so a `switch` over it needs an `@unknown default`. The cases of `CBORValue` stay the same for 1.x.
