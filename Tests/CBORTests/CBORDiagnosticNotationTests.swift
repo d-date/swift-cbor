@@ -221,7 +221,9 @@ import Testing
     let depth = 10_000
     let bytes = Data(repeating: 0x81, count: depth) + Data(repeating: 0xC1, count: depth) + hex("a0")
     let expected = String(repeating: "[", count: depth) + String(repeating: "1(", count: depth) + "{}" + String(repeating: ")", count: depth) + String(repeating: "]", count: depth)
-    let item = await Self.onThread(stackSize: 64 << 20) {
+    // Checking 20,001 levels takes about 48 MB in a macOS debug build. The
+    // rest is room for platforms with larger debug frames.
+    let item = await Self.onThread(stackSize: 256 << 20) {
       try! CBORRawItem(bytes, options: CBORDecodingOptions(maxDepth: 2 * depth + 1))
     }
     let printed = await Self.onThread(stackSize: 512 * 1024) {
