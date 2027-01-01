@@ -60,13 +60,14 @@ extension CBORValue {
 ///
 /// Give it bytes with ``append(_:)`` and call ``next()`` until it returns
 /// `nil`, which means the bytes so far hold no further complete item: none are
-/// left, or the last is cut short and more bytes may complete it. A sequence
-/// has no end marker, so `nil` does not mean it has ended; the caller decides
-/// that. An item that is not well-formed, is not valid (RFC 8949 §5.3) or
-/// breaks a limit of ``CBORDecodingOptions`` throws instead, and every later
-/// call throws the same error. The decoder does not skip an item it rejects:
-/// it can reject one before it has read to the item's end, and past an item
-/// that is not well-formed the next one's start cannot be known (RFC 8742 §2).
+/// left, or the last is cut short. More bytes may complete it or, as for
+/// `a1 ff`, make it throw. A sequence has no end marker, so `nil` does not mean
+/// it has ended; the caller decides that. An item that is not well-formed, is
+/// not valid (RFC 8949 §5.3) or breaks a limit of ``CBORDecodingOptions``
+/// throws instead, and every later call throws the same error. The decoder
+/// does not skip an item it rejects: it can reject one before it has read to
+/// the item's end, and past an item that is not well-formed the next one's
+/// start cannot be known (RFC 8742 §2).
 ///
 /// It reads a sequence, so one item from ``next()`` does not mean the bytes
 /// held one item. To read exactly one, use
@@ -76,7 +77,7 @@ extension CBORValue {
 /// ```swift
 /// var decoder = CBORSequenceDecoder()
 /// for try await chunk in chunks {
-///   // Checked before appending, so that the decoder never holds more.
+///   // Checked before appending: this bounds the bytes not yet returned.
 ///   guard decoder.bufferedByteCount + chunk.count <= 1 << 20 else { throw TooLarge() }
 ///   decoder.append(chunk)
 ///   while let item = try decoder.next() { handle(item) }
@@ -85,13 +86,17 @@ extension CBORValue {
 /// guard decoder.bufferedByteCount == 0 else { throw CBORError.truncated }
 /// ```
 ///
-/// The decoder copies the bytes it is given and keeps those ``next()`` has not
-/// returned as items, so once ``next()`` returns `nil` it holds part of one
-/// item. A head can declare a length that never arrives, such as a byte string
-/// of 2^62 bytes, so the caller bounds ``bufferedByteCount`` plus each chunk
-/// before appending it, which also bounds the largest item. Finding where an
-/// item ends costs O(1) for each byte and each call, however the bytes are
-/// split, and each item is decoded once, when its last byte is in.
+/// The decoder copies the bytes it is given. ``bufferedByteCount`` counts those
+/// ``next()`` has not returned as items, so once ``next()`` returns `nil` they
+/// are the start of one item. A head can declare a length that never arrives,
+/// such as a byte string of 2^62 bytes, so the caller bounds
+/// ``bufferedByteCount`` plus each chunk before appending it, which also bounds
+/// the largest item. Returned bytes stay until ``next()`` has returned every
+/// byte or a later ``append(_:)`` moves the rest, so the buffer holds at most
+/// twice that bound. It grows by doubling and keeps its capacity, so its
+/// storage can reach about four times the bound. Finding where an item ends
+/// costs O(1) for each byte and each call, however the bytes are split, and
+/// each item is decoded once, when its last byte is in.
 public struct CBORSequenceDecoder: Sendable {
   private let options: CBORDecodingOptions
   private var buffer: [UInt8] = []
@@ -137,12 +142,13 @@ public struct CBORSequenceDecoder: Sendable {
   /// sequence rather than ``CBORError/trailingBytes``: an item returned does
   /// not mean no bytes follow it.
   ///
-  /// What is not well-formed or nests too deep throws once the bytes up to it
-  /// are in and, inside a definite-length array or map, once the bytes could
-  /// hold the elements it counts; until then it returns `nil`. A repeated map
-  /// key or invalid UTF-8 throws by the time the item ends. Once it throws, it
-  /// throws the same error on every call. O(1) for each byte not looked at
-  /// before, plus decoding the item.
+  /// What is not well-formed, nests too deep or has an indefinite length that
+  /// ``CBORDecodingOptions/allowsIndefiniteLength`` refuses throws once the
+  /// bytes up to it are in and, inside a definite-length array or map, once
+  /// the bytes could hold the elements it counts; until then it returns `nil`.
+  /// A repeated map key or invalid UTF-8 throws by the time the item ends. Once
+  /// it throws, it throws the same error on every call. O(1) for each byte not
+  /// looked at before, plus decoding the item.
   public mutating func next() throws(CBORError) -> CBORValue? {
     if let failure { throw failure }
     guard start < buffer.count else { return nil }
