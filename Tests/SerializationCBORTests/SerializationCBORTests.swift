@@ -164,6 +164,12 @@
       let low = Int128.min
       #expect(try CBORDeserializer().deserialize(Int128.self, from: try CBORSerializer().serializeToData(low)) == low)
       #expect(try CBORDeserializer().deserialize(Int128.self, from: Data([0x20])) == -1)
+      #expect(Array(try CBORSerializer().serializeToData(UInt128(5))) == [0x05])
+      // 2(h'05'), 2(h'0005'), 2(h'') and 3(h''): leading zeros and the empty string are read.
+      for (bytes, value) in [([0xC2, 0x41, 0x05], 5), ([0xC2, 0x42, 0x00, 0x05], 5), ([0xC2, 0x40], 0), ([0xC3, 0x40], -1)] as [([UInt8], Int128)] {
+        #expect(try CBORDeserializer().deserialize(Int128.self, from: Data(bytes)) == value)
+      }
+      #expect(throws: DeserializationError.self) { try CBORDeserializer().deserialize(Int.self, from: Data([0xC2, 0x41, 0x05])) }
     }
 
     @Test func dictionariesKeepNativeKeys() throws {

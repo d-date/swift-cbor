@@ -154,6 +154,13 @@ import Testing
     }
   }
 
+  /// No tag is known, so what a tag holds is not checked (§5.3.2): tag 2 takes a byte string, tag 1 a number and tag 0 a text string.
+  @Test(arguments: [("c201", CBORValue.tagged(2, 1)), ("c16161", .tagged(1, "a")), ("c000", .tagged(0, 0))])
+  func aTagIsReadWhateverItHolds(item: String, value: CBORValue) throws {
+    #expect(try CBORValue(decoding: hex(item)) == value)
+    #expect(try value.deterministicEncoding() == hex(item))
+  }
+
   // MARK: Keys and equality
 
   /// Arrays, maps and tags as keys, in maps of 6 to 12 entries: either side of the size at which a map indexes its keys.
@@ -314,6 +321,22 @@ import Testing
     #expect(map.count == 2)
   }
 
+  /// Bignums stay tags, as in the basic generic data model (§3.4.3): none is the integer of its value, and none is rewritten.
+  @Test func aBignumIsATagAndNotAnInteger() throws {
+    let five = CBORValue.tagged(2, .bytes(Data([5])))
+    #expect(five != 5)
+    #expect(five != .tagged(2, .bytes(Data([0, 5]))))
+    #expect(CBORValue.tagged(3, .bytes(Data())) != -1)
+    // {5: 1, 2(h'05'): 2, 2(h'0005'): 3}, three keys that erratum 9435 would make one.
+    let map = try #require(try CBORValue(decoding: hex("a3" + "0501" + "c2410502" + "c242000503")).mapValue)
+    #expect(map.count == 3)
+    #expect(map[5] == 1)
+    #expect(map[five] == 2)
+    for item in ["c24105", "c2420005", "c240", "c34100"] {
+      #expect(try CBORValue(decoding: hex(item)).deterministicEncoding() == hex(item), "\(item)")
+    }
+  }
+
   // MARK: Deterministic encoding
 
   /// The order of §4.2.1's example.
@@ -454,6 +477,32 @@ import Testing
 
     #expect(value.encoded == Data([0x82, 0x01, 0xA2] + b + a))
     #expect(try value.deterministicEncoding() == Data([0x82, 0x01, 0xA2] + a + b))
+  }
+
+  /// The check the README gives for deterministically encoded input.
+  static func isDeterministic(_ item: String) throws -> Bool {
+    let bytes = hex(item)
+    return try CBORValue(decoding: bytes).deterministicEncoding() == bytes
+  }
+
+  @Test(arguments: ["1801", "d80101", "fa3f800000", "fb3ff0000000000000", "fa7fc00000", "9f01ff", "5f4101ff", "a202010101", "a202000100"])
+  func encodingAgainFindsWhatIsNotDeterministic(item: String) throws {
+    #expect(try !Self.isDeterministic(item))
+  }
+
+  /// §4.1 keeps a NaN's payload, and rules a tag adds are not checked.
+  @Test(arguments: ["a201020304", "f97e01", "fa7fc00001", "c24105", "c2420005", "c240", "c201"])
+  func encodingAgainPassesWhatItDoesNotRead(item: String) throws {
+    #expect(try Self.isDeterministic(item))
+  }
+
+  @Test func encodingAgainThrowsWhatDecodingThrows() {
+    #expect(throws: CBORError.duplicateMapKey) { try Self.isDeterministic("a201010102") }
+    #expect(throws: CBORError.invalidUTF8) { try Self.isDeterministic("6180") }
+    #expect(throws: CBORError.trailingBytes) { try Self.isDeterministic("0102") }
+    #expect(throws: CBORError.nestingTooDeep) { try Self.isDeterministic(String(repeating: "81", count: 64) + "80") }
+    let error = #expect(throws: CBORError.self) { try Self.isDeterministic("ff") }
+    #expect(error?.isMalformed == true)
   }
 
   // MARK: Round trips

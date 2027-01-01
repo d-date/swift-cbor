@@ -14,10 +14,12 @@ decoded.mapValue?[1]?.intValue  // 2
 - Maps keep their entries in the order they were decoded or built, and are encoded in that order.
 - `CBORMap.updateValue(_:forKey:)` replaces a value in place, keeping the entry's position and its key as the map holds it, or appends a new entry; `removeValue(forKey:)` leaves the other entries in order.
 - Integers are major type 0 or 1 whatever Swift type they come from, so `map[1]` finds a decoded `1`.
-- Decoding accepts every well-formed item: indefinite lengths, half precision, any tag, any simple value. It rejects what is not well-formed (RFC 8949 Appendix F), invalid UTF-8 and duplicate map keys.
+- Decoding accepts every well-formed item: indefinite lengths, half precision, any tag, any simple value. It rejects what is not well-formed (RFC 8949 Appendix F), invalid UTF-8 and duplicate map keys. It knows no tag, so it does not check what one holds (§5.3.2): `c2 01` decodes to `2(1)` and `c1 61 61` to `1("a")`.
 - `CBORValue` equality is the data model's (§5.6.1), so a map cannot hold two keys the RFC calls duplicates: `1.0` in half, single and double precision is one key, `-0.0` is `0.0`, and two maps with the same pairs in another order are equal. Integers and floats stay apart. Compare `encoded` to tell equal values apart on the wire.
+- Bignums (tags 2 and 3) stay tags, as in the basic generic data model (§3.4.3): `2(h'05')` is not `5`, a map can hold both as keys, and `deterministicEncoding()` writes `c2 41 05`, `c2 42 00 05` and `c2 40` as they are. A protocol that uses bignums says how it writes them (§4.2.2). Preferred serialization writes those that major types 0 and 1 can hold as integers and drops leading zero bytes (§3.4.3); a protocol that makes a bignum equal to the integer of its value checks decoded maps for the keys that become equal.
 - `CBORDecodingOptions` sets `maxDepth` and `allowsIndefiniteLength`; a protocol that forbids indefinite lengths passes `false`.
-- `deterministicEncoding()` writes Core Deterministic Encoding (§4.2.1). `encoded` writes definite lengths in the order the map holds.
+- `deterministicEncoding()` writes Core Deterministic Encoding (§4.2.1). `encoded` writes definite lengths in the order the map holds. `preferredEncoding` writes preferred serialization (§4.1) with tags as tags: floats as `deterministicEncoding()` writes them, maps in the order they hold.
+- To check that input is deterministically encoded, encode it again: `try CBORValue(decoding: bytes).deterministicEncoding() == bytes`. That is `false` for a longer argument or float than needed, an indefinite length or unsorted keys, and throws what decoding throws. It is still `true` for a NaN with a payload, such as `f9 7e 01`, which §4.1 keeps, and for the bignums and tags above, such as `c2 41 05` and `c2 01`. `try CBORValue(decoding: bytes).preferredEncoding == bytes` checks preferred serialization the same way, in any key order.
 - `description` prints a value in diagnostic notation (§8), such as `{1: h'01ff', "a": [2.5, null]}`, escaped to ASCII so that it is safe in a log or a terminal.
 - Decoding takes `Data`, `[UInt8]` or any `ContiguousBytes` and reads the bytes where they are.
 - Decoding throws `CBORError`; trailing bytes after the item are an error.
@@ -138,7 +140,7 @@ let data = try CBORSerializer().serializeToData(Point(x: 1, y: -2))
 let point = try CBORDeserializer().deserialize(Point.self, from: data)
 ```
 
-Structs are maps with text keys, bytes (`serializeBytes`, `deserializeBytes`) are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading walks the input where it lies, without building a `CBORValue` tree or copying a `RawSpan`, and applies the checks of `CBORValue(decoding:)`: well-formedness, UTF-8, duplicate keys, the nesting limit, indefinite lengths only when the options allow them, and no trailing bytes. A struct field the type does not read is checked when its map finishes, without building its value. Tags and simple values only pass through `CBORSerializer.serialize(_: CBORValue)` and `CBORDeserializer.deserialize(CBORValue.self, from:)`.
+Structs are maps with text keys, bytes (`serializeBytes`, `deserializeBytes`) are byte strings, integers use the shortest head and floats keep their width. An enum case is a one-entry map from the case name to a map of its associated values, and `nil` is `null`. Reading walks the input where it lies, without building a `CBORValue` tree or copying a `RawSpan`, and applies the checks of `CBORValue(decoding:)`: well-formedness, UTF-8, duplicate keys, the nesting limit, indefinite lengths only when the options allow them, and no trailing bytes. A struct field the type does not read is checked when its map finishes, without building its value. Tags and simple values only pass through `CBORSerializer.serialize(_: CBORValue)` and `CBORDeserializer.deserialize(CBORValue.self, from:)`, except bignums: `Int128` and `UInt128` are written as tag 2 or 3 beyond 64 bits, without leading zero bytes, and read from an integer or a bignum, leading zero bytes included.
 
 swift-serialization does not conform `Data` yet. Its Foundation conformances are to live in swift-foundation, so this module does not add them either. Until then, a client that reads or writes `Data` conforms it itself, as this package's tests do.
 
@@ -170,9 +172,9 @@ The promise does not cover these parts:
 - The test, fuzz and benchmark targets.
 - Symbols whose names start with an underscore, and `@_spi` symbols.
 - The text of error descriptions, of the message that `CBORError.malformed` carries, and of the diagnostic notation that `description` prints. That text stays valid §8 notation of the value.
-- The exact bytes that `encoded` writes, beyond what its documentation promises. `deterministicEncoding()` writes the bytes that RFC 8949 §4.2.1 fixes.
+- The exact bytes that `encoded` writes, beyond what its documentation promises. `deterministicEncoding()` writes the bytes that RFC 8949 §4.2.1 fixes for the value as `CBORValue` holds it, with tags 2 and 3 as tags. `preferredEncoding` writes the bytes that RFC 8949 §4.1 fixes for the value as `CBORValue` holds it, with tags as tags and `.raw` items as they are.
 
-A minor release can add cases to `CBORError`, so a `switch` over it needs an `@unknown default`. The cases of `CBORValue` stay the same for 1.x.
+A minor release can add cases to `CBORError`, so a `switch` over it needs an `@unknown default`. The cases of `CBORValue` stay the same for 1.x, and bignums stay tags, so a map that holds `5` and `2(h'05')` decodes in every 1.x release.
 
 A patch release never raises the Swift tools version or a minimum platform version. A minor release can, and its release notes say so.
 

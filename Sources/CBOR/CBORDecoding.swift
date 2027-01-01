@@ -60,7 +60,7 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
 
 /// How strictly ``CBORValue/init(decoding:options:)`` reads its input, and the CBOR Sequence decoders each item.
 ///
-/// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are the validity checks of §5.3: text strings must be valid UTF-8 and a map must not repeat a key.
+/// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so is basic validity (§5.3.1): text strings must be valid UTF-8 and a map must not repeat a key. Tag validity (§5.3.2) is not checked, as no tag is known to the decoder: `c2 01` decodes to `2(1)` and `c1 61 61` to `1("a")`.
 ///
 /// The options narrow nothing else: half-precision floats, every tag and simple values 0–19 are still read. A protocol that forbids them checks the decoded value.
 public struct CBORDecodingOptions: Hashable, Sendable {
