@@ -140,6 +140,61 @@ public struct CBORMap: Hashable, Sendable, Sequence {
     }
   }
 
+  /// Replaces the value of the key equal to `key` under ``CBORValue``'s
+  /// equality and returns the old value, or appends the entry and returns
+  /// `nil` if the map has no such key.
+  ///
+  /// A replaced entry keeps its position and the map's own key, as
+  /// `Dictionary` does: updating a `.float(1)` key with `.double(1)` still
+  /// encodes a float. Costs a lookup, as ``subscript(_:)`` does, and then an
+  /// ``append(_:_:)`` for a new key. Throws ``CBORError/unsupportedMapKey`` if
+  /// `key` is or holds a `.raw` item; the map is unchanged when it throws.
+  @discardableResult
+  public mutating func updateValue(_ value: CBORValue, forKey key: CBORValue) throws(CBORError) -> CBORValue? {
+    // A key that holds a `.raw` item equals no key the map holds, so `append`
+    // refuses it.
+    guard let position = position(of: key) else {
+      try append(key, value)
+      return nil
+    }
+    let old = entries[position].value
+    entries[position] = Entry(key: entries[position].key, value: value)
+    return old
+  }
+
+  /// Removes the entry whose key equals `key` under ``CBORValue``'s equality
+  /// and returns its value, or returns `nil` if the map has no such key, as
+  /// for a key that holds a `.raw` item. The other entries keep their order.
+  ///
+  /// O(n): the entries after the removed one move up. While the map keeps more
+  /// than 8 entries their keys are hashed again to record where they are. A
+  /// map that drops to 8 entries hashes all 8 keys if one of them is an
+  /// array, a map or a tag, and none otherwise.
+  @discardableResult
+  public mutating func removeValue(forKey key: CBORValue) -> CBORValue? {
+    guard let position = position(of: key) else { return nil }
+    let removed = entries.remove(at: position)
+    // As in `appendUnchecked`, `lookup` is `.scan` while its table changes.
+    switch lookup {
+    case .positions(var positions) where entries.count > Self.indexThreshold:
+      lookup = .scan
+      positions[removed.key] = nil
+      for index in position..<entries.count { positions[entries[index].key] = index }
+      lookup = .positions(positions)
+    case .positions:
+      lookup = entries.contains(where: { $0.key.isContainer }) ? .hashes(entries.map(\.key.hashValue)) : .scan
+    case .hashes(var hashes):
+      lookup = .scan
+      if entries.contains(where: { $0.key.isContainer }) {
+        hashes.remove(at: position)
+        lookup = .hashes(hashes)
+      }
+    case .scan:
+      break
+    }
+    return removed.value
+  }
+
   private static func validate(_ key: CBORValue) throws(CBORError) {
     guard !key.holdsRaw else {
       throw .unsupportedMapKey

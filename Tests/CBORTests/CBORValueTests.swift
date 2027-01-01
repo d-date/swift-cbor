@@ -165,4 +165,34 @@ import Testing
     #expect(decoded["docType"]?.bytesValue == nil)
     #expect(CBORValue.array([1])["docType"] == nil)
   }
+
+  @Test func doubleValueReadsEitherFloatWidth() throws {
+    #expect(CBORValue.double(1.5).doubleValue == 1.5)
+    #expect(CBORValue.float(1.5).doubleValue == 1.5)
+    #expect(CBORValue.double(0.1).doubleValue == 0.1)
+    // The float nearest 0.1, exactly.
+    #expect(CBORValue.float(0.1).doubleValue == 0.100000001490116119384765625)
+    #expect(CBORValue.float(0.1).doubleValue != 0.1)
+    #expect(CBORValue.float(-0.0).doubleValue?.sign == .minus)
+    #expect(CBORValue.double(-0.0).doubleValue?.sign == .minus)
+    #expect(CBORValue.float(-0.0).doubleValue == 0)
+    #expect(CBORValue.float(.infinity).doubleValue == .infinity)
+    #expect(CBORValue.double(-.infinity).doubleValue == -.infinity)
+    #expect(CBORValue.double(.nan).doubleValue?.isNaN == true)
+    #expect(CBORValue.float(.nan).doubleValue?.isNaN == true)
+    // A half-precision -2, decoded to `.float`.
+    #expect(try CBORValue(decoding: hex("f9c000")).doubleValue == -2)
+
+    let signalling = try CBORValue(decoding: hex("fa7f800001"))
+    #expect(signalling.doubleValue?.isNaN == true)
+    #expect(signalling.doubleValue?.isSignalingNaN == false)
+  }
+
+  @Test(arguments: [
+    CBORValue.unsigned(1), .negative(0), .bytes(Data([0x01])), "1.5", [.double(1.5)], [1: .double(1.5)],
+    .tagged(1, .double(1.5)), .simple(32), .bool(true), .null, .undefined, .raw(try! CBORRawItem(Data([0x01]))),
+  ])
+  func doubleValueIsNilForEveryOtherCase(value: CBORValue) {
+    #expect(value.doubleValue == nil)
+  }
 }
