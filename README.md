@@ -31,7 +31,7 @@ A CBOR Sequence is zero or more items written back to back, such as an `applicat
 let items = try [CBORValue](decodingSequence: payload)
 ```
 
-`CBORSequenceDecoder` reads one as it arrives. Check each chunk against the bound before appending it, so that the decoder never holds more, and check that no bytes are left when the input ends:
+`CBORSequenceDecoder` reads one as it arrives. Check `bufferedByteCount` plus each chunk against a bound before appending the chunk, and check that no bytes are left when the input ends. The bound caps the bytes not yet returned as items, and so the largest item. Returned bytes stay until `next()` has returned every byte or a later append moves the rest, so the buffer holds at most twice the bound. It grows by doubling and keeps its capacity, so its storage can reach about four times the bound:
 
 ```swift
 var decoder = CBORSequenceDecoder()
