@@ -37,6 +37,10 @@ decoded.mapValue?[1]?.intValue  // 2
 - ``CBORMap/updateValue(_:forKey:)``
 - ``CBORMap/removeValue(forKey:)``
 
+### Reading floats
+
+- ``CBORValue/doubleValue``
+
 ### Decoding
 
 - ``CBORDecodingOptions``

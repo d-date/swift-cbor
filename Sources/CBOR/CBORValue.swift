@@ -101,6 +101,18 @@ extension CBORValue {
     int64Value.flatMap { Int(exactly: $0) }
   }
 
+  /// The number of a `.float`, converted exactly, or of a `.double`; `nil`
+  /// for every other case, integers included, so `.unsigned(1).doubleValue`
+  /// is `nil`. A signalling NaN `.float` comes back quiet, as converting it
+  /// to `Double` sets the quiet bit.
+  public var doubleValue: Double? {
+    switch self {
+    case .float(let value): Double(value)
+    case .double(let value): value
+    default: nil
+    }
+  }
+
   /// The string of a `.text`; `nil` for every other case.
   public var textValue: String? {
     guard case .text(let value) = self else { return nil }
