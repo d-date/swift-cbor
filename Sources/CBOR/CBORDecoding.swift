@@ -4,60 +4,42 @@
   import Foundation
 #endif
 
-/// Why bytes could not be read as CBOR, a map could not take a key, or a value
-/// could not be encoded deterministically.
+/// Why bytes could not be read as CBOR, a map could not take a key, or a value could not be encoded deterministically.
 ///
-/// A minor release may add cases, so a `switch` outside this package needs an
-/// `@unknown default`. Match the case, not the text: ``description`` and the
-/// message of ``malformed(_:)`` are written for people and may change in any
-/// release.
+/// A minor release may add cases, so a `switch` outside this package needs an `@unknown default`. Match the case, not the text: ``description`` and the message of ``malformed(_:)`` are written for people and may change in any release.
 @nonexhaustive
 public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
-  /// The input ends before an item does: inside a head, a string's content or
-  /// an indefinite-length item, or where a definite-length array or map counts
-  /// more elements or entries than the bytes left could hold. Empty input and a
-  /// length beyond `Int` are truncated too, the latter because no buffer could
-  /// hold it, which keeps the case the same on 32-bit and 64-bit platforms.
-  /// Empty input to ``Swift/Array/init(decodingSequence:options:)`` is the
-  /// empty sequence instead, and ``CBORSequenceDecoder/next()`` returns `nil`
-  /// for an item cut short.
+  /// The input ends before an item does: inside a head, a string's content or an indefinite-length item, or where a definite-length array or map counts more elements or entries than the bytes left could hold.
+  ///
+  /// Empty input and a length beyond `Int` are truncated too, the latter because no buffer could hold it, which keeps the case the same on 32-bit and 64-bit platforms. Empty input to ``Swift/Array/init(decodingSequence:options:)`` is the empty sequence instead, and ``CBORSequenceDecoder/next()`` returns `nil` for an item cut short.
   case truncated
 
-  /// The input is not well-formed (RFC 8949 Appendix F) however it continues:
-  /// reserved additional information (28-30), indefinite length on an integer
-  /// or a tag, a break outside an indefinite-length item, a chunk of an
-  /// indefinite-length string that is not a definite-length string of its
-  /// type, or a simple value below 32 in the two-byte form. The message names
-  /// which, for people to read.
+  /// The input is not well-formed (RFC 8949 Appendix F) however it continues: reserved additional information (28-30), indefinite length on an integer or a tag, a break outside an indefinite-length item, a chunk of an indefinite-length string that is not a definite-length string of its type, or a simple value below 32 in the two-byte form.
+  ///
+  /// The message names which, for people to read.
   case malformed(String)
 
-  /// A text string, or one chunk of an indefinite-length text string, is not
-  /// valid UTF-8 (§5.3.1).
+  /// A text string, or one chunk of an indefinite-length text string, is not valid UTF-8 (§5.3.1).
   case invalidUTF8
 
-  /// A map in the input repeats a key, or ``CBORMap/append(_:_:)`` was given a
-  /// key the map already holds. Keys are compared by ``CBORValue``'s equality,
-  /// so `1.0` written in two widths is one key.
+  /// A map in the input repeats a key, or ``CBORMap/append(_:_:)`` was given a key the map already holds.
+  ///
+  /// Keys are compared by ``CBORValue``'s equality, so `1.0` written in two widths is one key.
   case duplicateMapKey
 
-  /// The input nests deeper than ``CBORDecodingOptions/maxDepth``, or
-  /// ``CBORValue/deterministicEncoding()`` reads back a `.raw` item that nests
-  /// deeper than ``CBORDecodingOptions/defaultMaxDepth``.
+  /// The input nests deeper than ``CBORDecodingOptions/maxDepth``, or ``CBORValue/deterministicEncoding()`` reads back a ``CBORValue/raw(_:)`` item that nests deeper than ``CBORDecodingOptions/defaultMaxDepth``.
   case nestingTooDeep
 
-  /// The input holds an indefinite-length string, array or map and
-  /// ``CBORDecodingOptions/allowsIndefiniteLength`` is off.
+  /// The input holds an indefinite-length string, array or map and ``CBORDecodingOptions/allowsIndefiniteLength`` is off.
   case indefiniteLengthNotAllowed
 
   /// Bytes follow the one item the input must hold.
   case trailingBytes
 
-  /// ``CBORValue/deterministicEncoding()`` met a `.raw` item whose bytes are not
-  /// in Core Deterministic Encoding (§4.2.1).
+  /// ``CBORValue/deterministicEncoding()`` met a ``CBORValue/raw(_:)`` item whose bytes are not in Core Deterministic Encoding (§4.2.1).
   case notDeterministic
 
-  /// A key given to ``CBORMap`` is or holds a `.raw` item, whose bytes the map
-  /// cannot compare with other keys.
+  /// A key given to ``CBORMap`` is or holds a ``CBORValue/raw(_:)`` item, whose bytes the map cannot compare with other keys.
   case unsupportedMapKey
 
   /// A sentence for people, not for matching.
@@ -76,38 +58,30 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
   }
 }
 
-/// How strictly ``CBORValue/init(decoding:options:)`` reads its input, and
-/// the CBOR Sequence decoders each item.
+/// How strictly ``CBORValue/init(decoding:options:)`` reads its input, and the CBOR Sequence decoders each item.
 ///
-/// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are
-/// the validity checks of §5.3: text strings must be valid UTF-8 and a map
-/// must not repeat a key.
+/// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are the validity checks of §5.3: text strings must be valid UTF-8 and a map must not repeat a key.
 ///
-/// The options narrow nothing else: half-precision floats, every tag and
-/// simple values 0–19 are still read. A protocol that forbids them checks the
-/// decoded value.
+/// The options narrow nothing else: half-precision floats, every tag and simple values 0–19 are still read. A protocol that forbids them checks the decoded value.
 public struct CBORDecodingOptions: Hashable, Sendable {
-  /// The deepest nesting accepted, counting the top-level item as 1; deeper
-  /// input throws ``CBORError/nestingTooDeep``.
+  /// The deepest nesting accepted, counting the top-level item as 1; deeper input throws ``CBORError/nestingTooDeep``.
   ///
-  /// Decoding, comparing and releasing a value recurse once per level, so a
-  /// large value costs stack. One level of nesting costs the sender a single
-  /// byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of
-  /// the attacker's choosing.
+  /// Decoding, comparing and releasing a value recurse once per level, so a large value costs stack. One level of nesting costs the sender a single byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of the attacker's choosing.
   public var maxDepth: Int
 
-  /// Whether indefinite-length strings, arrays and maps (§3.2) are read; when
-  /// off, they throw ``CBORError/indefiniteLengthNotAllowed``. Protocols that
-  /// require deterministic encoding (§4.2.1) turn this off.
+  /// Whether indefinite-length strings, arrays and maps (§3.2) are read; when off, they throw ``CBORError/indefiniteLengthNotAllowed``.
+  ///
+  /// Protocols that require deterministic encoding (§4.2.1) turn this off.
   public var allowsIndefiniteLength: Bool
 
-  /// A depth that real documents stay far below (COSE, CWT and mdoc nest under
-  /// ten levels) and that a 512 KB thread stack, the size of a Dispatch worker
-  /// thread's, still decodes.
+  /// A depth that real documents stay far below (COSE, CWT and mdoc nest under ten levels) and that a 512 KB thread stack, the size of a Dispatch worker thread's, still decodes.
   public static let defaultMaxDepth = 64
 
-  /// Options with ``defaultMaxDepth`` and indefinite lengths accepted unless
-  /// given otherwise.
+  /// Options with ``defaultMaxDepth`` and indefinite lengths accepted unless given otherwise.
+  ///
+  /// - Parameters:
+  ///   - maxDepth: The deepest nesting accepted, counting the top-level item as 1.
+  ///   - allowsIndefiniteLength: Whether indefinite-length strings, arrays and maps are read.
   public init(maxDepth: Int = defaultMaxDepth, allowsIndefiniteLength: Bool = true) {
     self.maxDepth = maxDepth
     self.allowsIndefiniteLength = allowsIndefiniteLength
@@ -117,25 +91,12 @@ public struct CBORDecodingOptions: Hashable, Sendable {
 extension CBORValue {
   /// Decodes `bytes` as exactly one CBOR item, reading them where they are.
   ///
-  /// Bytes left over after the item ends throw ``CBORError/trailingBytes``
-  /// rather than being ignored: a tail that one side drops and the other reads
-  /// as a second item is how "what was signed" and "what was displayed" come
-  /// apart. Each other ``CBORError`` case names one way the input can fail,
-  /// except ``CBORError/notDeterministic`` and ``CBORError/unsupportedMapKey``,
-  /// which only encoding and building values throw.
+  /// The caller bounds the size of `bytes`: ``CBORDecodingOptions/maxDepth`` bounds only the depth, and the decoded value can take up to about 110 times the input in memory, as measured on a 64-bit Apple platform. Each item is a 24-byte ``CBORValue``, so an array of one-byte integers takes about 24 times its input, and up to twice that when it grows past the room reserved for it. Each tag and each array or map that is not empty adds a heap allocation; a map of up to eight entries with an array, map or tag as a key adds an array of its key hashes, and a map of more than eight entries adds an index of its keys. A map of nine one-byte keys and values, the smallest that is indexed, takes 96 times its input, and 110 times with indefinite length, as its entries grow by doubling while they are read.
   ///
-  /// The caller bounds the size of `bytes`: ``CBORDecodingOptions/maxDepth``
-  /// bounds only the depth, and the decoded value can take up to about 110
-  /// times the input in memory, as measured on a 64-bit Apple platform. Each
-  /// item is a 24-byte ``CBORValue``, so an array of one-byte integers takes
-  /// about 24 times its input, and up to twice that when it grows past the
-  /// room reserved for it. Each tag and each array or map that is not empty
-  /// adds a heap allocation; a map of up to eight entries with an array, map
-  /// or tag as a key adds an array of its key hashes, and a map of more than
-  /// eight entries adds an index of its keys. A map of nine one-byte keys and
-  /// values, the smallest that is indexed, takes 96 times its input, and 110
-  /// times with indefinite length, as its entries grow by doubling while they
-  /// are read.
+  /// - Parameters:
+  ///   - bytes: The bytes of the one item to decode.
+  ///   - options: How strictly to read the input.
+  /// - Throws: Bytes left over after the item ends throw ``CBORError/trailingBytes`` rather than being ignored: a tail that one side drops and the other reads as a second item is how "what was signed" and "what was displayed" come apart. Each other ``CBORError`` case names one way the input can fail, except ``CBORError/notDeterministic`` and ``CBORError/unsupportedMapKey``, which only encoding and building values throw.
   @inlinable
   public init(
     decoding bytes: some ContiguousBytes,
@@ -144,10 +105,9 @@ extension CBORValue {
     self = try withBytes(of: bytes) { (buffer) throws(CBORError) in try Self.decode(buffer, options: options) }
   }
 
-  /// The decoder behind ``init(decoding:options:)``. The initializer is inlined
-  /// so that the caller's module specializes it for its type of bytes: called
-  /// unspecialized from another module, it made the benchmark that decodes
-  /// many small COSE maps take 1.6 times as long.
+  /// The decoder behind ``init(decoding:options:)``.
+  ///
+  /// The initializer is inlined so that the caller's module specializes it for its type of bytes: called unspecialized from another module, it made the benchmark that decodes many small COSE maps take 1.6 times as long.
   @usableFromInline
   static func decode(_ buffer: UnsafeRawBufferPointer, options: CBORDecodingOptions) throws(CBORError) -> CBORValue {
     var decoder = CBORValueDecoder(data: buffer, options: options)
@@ -157,8 +117,7 @@ extension CBORValue {
   }
 }
 
-/// `body` over the bytes of `bytes`, passing on the typed error that
-/// `withUnsafeBytes` would widen to `any Error`.
+/// `body` over the bytes of `bytes`, passing on the typed error that `withUnsafeBytes` would widen to `any Error`.
 @inlinable
 func withBytes<T>(
   of bytes: some ContiguousBytes,
@@ -173,20 +132,15 @@ func withBytes<T>(
 package struct CBORValueDecoder {
   package let data: UnsafeRawBufferPointer
   package let options: CBORDecodingOptions
-  /// Invariant: `0 <= offset && offset <= data.count`. Every advance is guarded
-  /// first, so `data.count - offset` never goes negative. Length checks are
-  /// written against it, because `offset + length <= data.count` overflows on
-  /// an attacker-chosen length near `Int.max`.
+  /// Invariant: `0 <= offset && offset <= data.count`.
+  ///
+  /// Every advance is guarded first, so `data.count - offset` never goes negative. Length checks are written against it, because `offset + length <= data.count` overflows on an attacker-chosen length near `Int.max`.
   package var offset = 0
   /// The number of items open around the next one.
   package var depth = 0
-  /// What definite-length arrays and maps may still reserve before reading
-  /// their elements, in bytes of input: an element takes at least one byte and
-  /// a map entry two. It starts at the input's length, so input that decodes,
-  /// read once, never runs it out, and input that fails has reserved room for
-  /// at most one value per byte, however deep it nests. SerializationCBOR
-  /// reads a key that is not text twice, so it can run the budget out on valid
-  /// input; later containers then reserve less and grow as they read.
+  /// What definite-length arrays and maps may still reserve before reading their elements, in bytes of input: an element takes at least one byte and a map entry two.
+  ///
+  /// It starts at the input's length, so input that decodes, read once, never runs it out, and input that fails has reserved room for at most one value per byte, however deep it nests. SerializationCBOR reads a key that is not text twice, so it can run the budget out on valid input; later containers then reserve less and grow as they read.
   private var reservationBudget: Int
 
   package init(data: UnsafeRawBufferPointer, options: CBORDecodingOptions) {
@@ -195,16 +149,14 @@ package struct CBORValueDecoder {
     reservationBudget = data.count
   }
 
-  /// How many of `count` elements of at least `bytes` bytes each a container
-  /// reserves before it reads them, taken from the budget.
+  /// How many of `count` elements of at least `bytes` bytes each a container reserves before it reads them, taken from the budget.
   package mutating func reservation(for count: Int, bytesEach bytes: Int) -> Int {
     let reserved = Swift.min(count, Self.reservationLimit, reservationBudget / bytes)
     reservationBudget -= reserved * bytes
     return reserved
   }
 
-  /// A long array or map reserves this many and grows from there as it reads,
-  /// so input that fails inside one has not reserved for all it counts.
+  /// A long array or map reserves this many and grows from there as it reads, so input that fails inside one has not reserved for all it counts.
   private static var reservationLimit: Int { 16_384 }
 
   package mutating func decode() throws(CBORError) -> CBORValue {
@@ -214,8 +166,7 @@ package struct CBORValueDecoder {
     return value
   }
 
-  /// Reads the next item with every check `decode()` makes, building only the
-  /// keys of maps, which the duplicate check compares.
+  /// Reads the next item with every check `decode()` makes, building only the keys of maps, which the duplicate check compares.
   package mutating func skip() throws(CBORError) {
     guard try skipOrBreak() else {
       throw .malformed("Break outside an indefinite-length item")
@@ -283,8 +234,9 @@ package struct CBORValueDecoder {
     return true
   }
 
-  /// The next item, or `nil` for the break stop code. Only the loops over an
-  /// indefinite-length array, map or string accept `nil`.
+  /// The next item, or `nil` for the break stop code.
+  ///
+  /// Only the loops over an indefinite-length array, map or string accept `nil`.
   private mutating func decodeOrBreak() throws(CBORError) -> CBORValue? {
     guard offset < data.count else { throw .truncated }
     if data[offset] == 0xFF {
@@ -407,9 +359,9 @@ package struct CBORValueDecoder {
     return result
   }
 
-  /// The content of a byte or text string; for indefinite length, the chunks
-  /// (§3.2.3) joined. A text chunk is checked on its own, so a code point
-  /// cannot span two chunks.
+  /// The content of a byte or text string; for indefinite length, the chunks (§3.2.3) joined.
+  ///
+  /// A text chunk is checked on its own, so a code point cannot span two chunks.
   private mutating func byteString(majorType: UInt8, _ info: UInt8) throws(CBORError) -> Data {
     guard let count = try length(info) else {
       return try chunks(majorType: majorType)
@@ -452,7 +404,8 @@ package struct CBORValueDecoder {
   }
 
   /// Throws unless `bytes` is valid UTF-8, building a string only for text that is not ASCII.
-  /// Returns whether the text is ASCII.
+  ///
+  /// - Returns: Whether the text is ASCII.
   @discardableResult
   package func validateText(_ bytes: UnsafeRawBufferPointer) throws(CBORError) -> Bool {
     guard bytes.contains(where: { $0 >= 0x80 }) else { return true }
@@ -505,8 +458,9 @@ package struct CBORValueDecoder {
     }
   }
 
-  /// Appendix D. Every binary16 value is a binary32 value, so nothing rounds;
-  /// a NaN keeps its payload.
+  /// Appendix D.
+  ///
+  /// Every binary16 value is a binary32 value, so nothing rounds; a NaN keeps its payload.
   package static func float(halfBits half: UInt16) -> Float {
     let sign = UInt32(half >> 15) << 31
     let exponent = UInt32(half >> 10) & 0x1F

@@ -7,8 +7,7 @@ import Testing
 
   // MARK: Integers
 
-  /// One number is one value whatever Swift type it came from, which is what
-  /// lets a COSE label be looked up with a literal.
+  /// One number is one value whatever Swift type it came from, which is what lets a COSE label be looked up with a literal.
   @Test func integersAreOneValuePerNumber() {
     #expect(CBORValue(1 as Int) == .unsigned(1))
     #expect(CBORValue(UInt64(1)) == 1)
@@ -26,8 +25,7 @@ import Testing
     #expect(CBORValue.bool(true).intValue == nil)
   }
 
-  /// -2^64 is the last negative integer major type 1 can carry; it is not an
-  /// `Int64`, so only the accessors refuse it.
+  /// -2^64 is the last negative integer major type 1 can carry; it is not an `Int64`, so only the accessors refuse it.
   @Test func aNegativeIntegerBelowInt64MinIsKept() throws {
     let encoded = Data([0x3B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
     let value = try CBORValue(decoding: encoded)
@@ -58,8 +56,7 @@ import Testing
     #expect(key.keys == [1, -1, -2, -3])
   }
 
-  /// Annex D's SessionEstablishment puts `eReaderKey` before `data`, which is
-  /// neither lexicographic nor RFC 8949 deterministic order.
+  /// Annex D's SessionEstablishment puts `eReaderKey` before `data`, which is neither lexicographic nor RFC 8949 deterministic order.
   @Test func entriesEncodeInTheOrderTheyAreWritten() {
     let value: CBORValue = ["eReaderKey": 1, "data": 2]
 
@@ -100,8 +97,7 @@ import Testing
     #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: Data([0xA2, 0x01, 0x01, 0x01, 0x02])) }
   }
 
-  /// `true` and `1` are different keys, as are a text and a byte string with
-  /// the same bytes.
+  /// `true` and `1` are different keys, as are a text and a byte string with the same bytes.
   @Test func keysOfDifferentKindsStayApart() throws {
     let map: CBORMap = [true: 1, 1: 2, "a": 3, .bytes(Data("a".utf8)): 4]
 
@@ -141,8 +137,7 @@ import Testing
     #expect(value.encoded == Data(expected))
   }
 
-  /// Pre-encoded bytes go into the output untouched, which is how a received
-  /// SessionTranscript keeps the exact bytes both ends hash.
+  /// Pre-encoded bytes go into the output untouched, which is how a received SessionTranscript keeps the exact bytes both ends hash.
   @Test func anEncodedItemIsWrittenAsItIs() throws {
     let received = Data([0x83, 0xF6, 0xF6, 0xF6])
     let value: CBORValue = ["SessionTranscript", .raw(try CBORRawItem(received))]

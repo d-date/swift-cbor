@@ -5,43 +5,25 @@
 #endif
 
 extension CBORValue: CustomStringConvertible {
-  /// The value in the diagnostic notation of RFC 8949 §8, such as
-  /// `{1: h'01ff', "a": [2.5, null]}`.
+  /// The value in the diagnostic notation of RFC 8949 §8, such as `{1: h'01ff', "a": [2.5, null]}`.
   ///
-  /// The notation is for people, to read in logs and test failures. It does
-  /// not round-trip every value: it shows neither indefinite lengths nor the
-  /// width of a float. A minor release may change the text, but it stays valid
-  /// diagnostic notation of the value.
+  /// The notation is for people, to read in logs and test failures. It does not round-trip every value: it shows neither indefinite lengths nor the width of a float. A minor release may change the text, but it stays valid diagnostic notation of the value.
   ///
   /// - Integers are decimal, `-18446744073709551616` included.
   /// - Byte strings are lowercase hex, `h'0102ff'`.
-  /// - Text is in double quotes. `"` and `\` print as `\"` and `\\`, the
-  ///   controls that JSON gives a short escape as `\b`, `\f`, `\n`, `\r` and
-  ///   `\t`, and every other scalar outside printable ASCII as `\u` and four
-  ///   lowercase hex digits, a surrogate pair above U+FFFF: `"\u00fc"`,
-  ///   `"\ud800\udd51"`. The text is therefore ASCII and exact, and safe to
-  ///   write to a log or a terminal: no control or bidirectional character
-  ///   reaches it.
-  /// - A float is the shortest decimal that reads back as the same `Double`,
-  ///   a `.float` converted to `Double` first, and always reads as a float:
-  ///   `1.0`, `1.0e+300`, `5.960464477539063e-8`, `-0.0`. Infinities are
-  ///   `Infinity` and `-Infinity`, and every NaN is `NaN`.
-  /// - Arrays are `[1, [2, 3]]`, maps `{1: 2, "a": [3]}` in the order the map
-  ///   holds its entries, tags `24(h'6449455446')`, and simple values `false`,
-  ///   `true`, `null`, `undefined` and `simple(16)`.
-  /// - A `.raw` item prints as the item it holds, as ``CBORRawItem/description``
-  ///   does.
+  /// - Text is in double quotes. `"` and `\` print as `\"` and `\\`, the controls that JSON gives a short escape as `\b`, `\f`, `\n`, `\r` and `\t`, and every other scalar outside printable ASCII as `\u` and four lowercase hex digits, a surrogate pair above U+FFFF: `"\u00fc"`, `"\ud800\udd51"`. The text is therefore ASCII and exact, and safe to write to a log or a terminal: no control or bidirectional character reaches it.
+  /// - A float is the shortest decimal that reads back as the same `Double`, a ``float(_:)`` converted to `Double` first, and always reads as a float: `1.0`, `1.0e+300`, `5.960464477539063e-8`, `-0.0`. Infinities are `Infinity` and `-Infinity`, and every NaN is `NaN`.
+  /// - Arrays are `[1, [2, 3]]`, maps `{1: 2, "a": [3]}` in the order the map holds its entries, tags `24(h'6449455446')`, and simple values `false`, `true`, `null`, `undefined` and `simple(16)`.
+  /// - A ``raw(_:)`` item prints as the item it holds, as ``CBORRawItem/description`` does.
   ///
-  /// O(n) in the encoded size: it encodes the value as ``encoded`` does, with
-  /// the same recursion, and reads the bytes back without recursion.
+  /// O(n) in the encoded size: it encodes the value as ``encoded`` does, with the same recursion, and reads the bytes back without recursion.
   public var description: String {
     DiagnosticWriter.notation(of: encoded)
   }
 }
 
 extension CBORMap: CustomStringConvertible {
-  /// The map in diagnostic notation, as ``CBORValue/description`` writes a
-  /// `.map`: `{1: 2, "a": [3]}`, entries in the order the map holds them.
+  /// The map in diagnostic notation, as ``CBORValue/description`` writes a ``CBORValue/map(_:)``: `{1: 2, "a": [3]}`, entries in the order the map holds them.
   public var description: String {
     CBORValue.map(self).description
   }
@@ -55,28 +37,23 @@ extension CBORSimpleValue: CustomStringConvertible {
 }
 
 extension CBORRawItem: CustomStringConvertible {
-  /// The item the bytes hold, in diagnostic notation, as
-  /// ``CBORValue/description`` writes it: indefinite lengths print as definite
-  /// ones, and neither the width of a head nor that of a float is shown.
+  /// The item the bytes hold, in diagnostic notation, as ``CBORValue/description`` writes it: indefinite lengths print as definite ones, and neither the width of a head nor that of a float is shown.
   ///
-  /// The bytes are read without recursion, so an item prints in full at any
-  /// depth, one that nests deeper than ``CBORDecodingOptions/defaultMaxDepth``
-  /// included. O(n) in the size of the bytes.
+  /// The bytes are read without recursion, so an item prints in full at any depth, one that nests deeper than ``CBORDecodingOptions/defaultMaxDepth`` included. O(n) in the size of the bytes.
   public var description: String {
     DiagnosticWriter.notation(of: bytes)
   }
 }
 
-/// Writes diagnostic notation as it reads encoded bytes. The arrays, maps and
-/// tags open around the next item are kept in `open` rather than on the call
-/// stack, so the depth of the item costs no stack.
+/// Writes diagnostic notation as it reads encoded bytes.
+///
+/// The arrays, maps and tags open around the next item are kept in `open` rather than on the call stack, so the depth of the item costs no stack.
 private struct DiagnosticWriter {
   private struct Container {
     /// `]`, `}` or `)`.
     let close: UInt8
     let isMap: Bool
-    /// The items it holds, a map's keys and values counted apart; `nil` for
-    /// indefinite length, which a break ends.
+    /// The items it holds, a map's keys and values counted apart; `nil` for indefinite length, which a break ends.
     let count: Int?
     var written = 0
   }
@@ -125,8 +102,9 @@ private struct DiagnosticWriter {
     append(container.isMap && container.written % 2 == 1 ? ": " : ", ")
   }
 
-  /// Writes the item that starts with `initialByte`, or only its opening if it
-  /// is an array, map or tag that holds items. Returns whether it opened one.
+  /// Writes the item that starts with `initialByte`, or only its opening if it is an array, map or tag that holds items.
+  ///
+  /// - Returns: Whether it opened one.
   private mutating func write(_ initialByte: UInt8, from decoder: inout CBORValueDecoder) throws(CBORError) -> Bool {
     let majorType = initialByte >> 5
     let info = initialByte & 0x1F
@@ -217,9 +195,7 @@ private struct DiagnosticWriter {
     appendHex(UInt8(unit & 0xFF))
   }
 
-  /// Swift's `description` is the shortest decimal that reads back as `value`;
-  /// it is respelled to read as a float, `1e+300` as `1.0e+300`, and without
-  /// the exponent's leading zeros, `5.960464477539063e-08` as `…e-8`.
+  /// Swift's `description` is the shortest decimal that reads back as `value`; it is respelled to read as a float, `1e+300` as `1.0e+300`, and without the exponent's leading zeros, `5.960464477539063e-08` as `…e-8`.
   private mutating func appendFloat(_ value: Double) {
     guard value.isFinite else {
       append(value.isNaN ? "NaN" : value < 0 ? "-Infinity" : "Infinity")

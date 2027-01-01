@@ -15,8 +15,7 @@ import Testing
     #expect(CBORValue.negative(UInt64.max - 1).description == "-18446744073709551615")
   }
 
-  /// -1 - n for the largest n is -2^64, below every Swift integer type the
-  /// package can use.
+  /// -1 - n for the largest n is -2^64, below every Swift integer type the package can use.
   @Test func minusTwoToTheSixtyFourIsWrittenOut() {
     #expect(CBORValue.negative(UInt64.max).description == "-18446744073709551616")
   }
@@ -46,8 +45,7 @@ import Testing
     #expect(CBORValue.text(printable).description == "\"" + printable + "\"")
   }
 
-  /// Every scalar outside ASCII is escaped, so no C1 control, bidirectional
-  /// override or invisible character reaches a log or a terminal.
+  /// Every scalar outside ASCII is escaped, so no C1 control, bidirectional override or invisible character reaches a log or a terminal.
   @Test func nonASCIIScalarsAreUnicodeEscapes() {
     #expect(CBORValue.text("\u{80}\u{9B}\u{E9}\u{6C34}").description == #""\u0080\u009b\u00e9\u6c34""#)
     #expect(CBORValue.text("\u{202E}\u{2066}\u{200B}\u{FEFF}\u{FFFF}").description == #""\u202e\u2066\u200b\ufeff\uffff""#)
@@ -82,8 +80,7 @@ import Testing
     (.double(-.infinity), "-Infinity"),
   ]
 
-  /// The shortest decimal that reads back as the same `Double`, with a
-  /// fraction, and with an exponent that has a sign and no leading zeros.
+  /// The shortest decimal that reads back as the same `Double`, with a fraction, and with an exponent that has a sign and no leading zeros.
   @Test(arguments: floats)
   func floatsReadAsFloats(value: CBORValue, diagnostic: String) {
     #expect(value.description == diagnostic)
@@ -107,8 +104,7 @@ import Testing
     }
   }
 
-  /// Random bit patterns print as a number that reads back as the same bits,
-  /// in the spelling the notation asks for.
+  /// Random bit patterns print as a number that reads back as the same bits, in the spelling the notation asks for.
   @Test func randomFloatsReadBack() {
     var generator = CBORBehaviorTests.SplitMix64(seed: 0x0008_0949)
     for _ in 0..<5000 {
@@ -169,8 +165,7 @@ import Testing
     #expect(value.description == String(repeating: "[", count: 200) + #"{"a": 1}"# + String(repeating: "]", count: 200))
   }
 
-  /// The printer walks the encoding instead of the value; a recursive model
-  /// over the value must agree on every container and separator.
+  /// The printer walks the encoding instead of the value; a recursive model over the value must agree on every container and separator.
   @Test func generatedValuesPrintAsTheRecursiveModelDoes() {
     func model(_ value: CBORValue) -> String {
       switch value {
@@ -200,12 +195,10 @@ import Testing
     #expect(CBORSimpleValue(rawValue: 255)?.description == "simple(255)")
   }
 
-  /// `[_ 0, 1.0, 1.0, 1.0, (_ "a", "b"), {_ "c": null}]` with a one-byte head
-  /// for 0 and 1.0 in half, single and double precision.
+  /// `[_ 0, 1.0, 1.0, 1.0, (_ "a", "b"), {_ "c": null}]` with a one-byte head for 0 and 1.0 in half, single and double precision.
   static let rawItem = "9f 1800 f93c00 fa3f800000 fb3ff0000000000000 7f 6161 6162 ff bf 6163 f6 ff ff"
 
-  /// A raw item prints as the value it holds, without its lengths' form or
-  /// its heads' and floats' widths.
+  /// A raw item prints as the value it holds, without its lengths' form or its heads' and floats' widths.
   @Test func aRawItemPrintsAsItsItem() throws {
     let item = try CBORRawItem(hex(Self.rawItem.filter { $0 != " " }))
     let expected = #"[0, 1.0, 1.0, 1.0, "ab", {"c": null}]"#
@@ -214,10 +207,7 @@ import Testing
     #expect(CBORValue.array([.raw(item), .raw(try CBORRawItem(hex("01")))]).description == "[" + expected + ", 1]")
   }
 
-  /// A raw item that nests deeper than the default depth, which its creator
-  /// allowed, prints in full, and on a 512 KB stack, since printing does not
-  /// recurse. Under WASI both steps run on the main stack, since wasip1 has no
-  /// threads.
+  /// A raw item that nests deeper than the default depth, which its creator allowed, prints in full, and on a 512 KB stack, since printing does not recurse. Under WASI both steps run on the main stack, since wasip1 has no threads.
   @Test func aRawItemDeeperThanTheDefaultDepthPrintsInFull() async throws {
     let depth = 10_000
     let bytes = Data(repeating: 0x81, count: depth) + Data(repeating: 0xC1, count: depth) + hex("a0")

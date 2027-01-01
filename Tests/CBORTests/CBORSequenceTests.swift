@@ -8,8 +8,7 @@ import Testing
     try [CBORValue](decodingSequence: hex(items.filter { $0 != " " }), options: options)
   }
 
-  /// Every item one stream returns, feeding `bytes` in pieces of `pieceSize` and draining after each, what it threw,
-  /// and what it still buffers.
+  /// Every item one stream returns, feeding `bytes` in pieces of `pieceSize` and draining after each, what it threw, and what it still buffers.
   static func stream(_ bytes: Data, pieceSize: Int, options: CBORDecodingOptions = CBORDecodingOptions()) -> (
     items: [CBORValue], error: CBORError?, buffered: Int
   ) {
@@ -61,8 +60,7 @@ import Testing
     #expect(try [CBORValue](decodingSequence: bytes + bytes) == values + values)
   }
 
-  /// Cut short in the last item's head, string, counted array, before a break, in a two-byte simple value; and a
-  /// length beyond what the input holds or `Int` can count.
+  /// Cut short in the last item's head, string, counted array, before a break, in a two-byte simple value; and a length beyond what the input holds or `Int` can count.
   @Test(arguments: [
     ("01 19 01", 2), ("01 62 61", 2), ("01 82 00", 2), ("01 9f 01", 2), ("01 18", 1), ("01 f8", 1),
     ("01 5b 3f ff ff ff ff ff ff ff", 9), ("01 5b ff ff ff ff ff ff ff ff", 9), ("01 9b ff ff ff ff ff ff ff ff", 9),
@@ -92,8 +90,7 @@ import Testing
     #expect(decoder.bufferedByteCount == 0)
   }
 
-  /// A stray break, reserved additional information, a break as an array element, and a two-byte simple value below
-  /// 32, each between good items.
+  /// A stray break, reserved additional information, a break as an array element, and a two-byte simple value below 32, each between good items.
   @Test(arguments: ["01 ff 02", "01 1c 02", "01 81 ff 02", "01 f8 10 02"])
   func aMalformedItemThrowsAndTheRestIsNotRead(items: String) throws {
     let bytes = hex(items.filter { $0 != " " })
@@ -126,8 +123,7 @@ import Testing
     #expect(Self.stream(hex("a201000100"), pieceSize: 1).error == .duplicateMapKey)
   }
 
-  /// Fed one byte at a time, input that is not well-formed throws what decoding it whole throws, and input cut short
-  /// waits with every byte buffered. A repeated key is found once its item ends, so an item cut short waits too.
+  /// Fed one byte at a time, input that is not well-formed throws what decoding it whole throws, and input cut short waits with every byte buffered. A repeated key is found once its item ends, so an item cut short waits too.
   @Test(arguments: RFC8949WellFormednessTests.all)
   func notWellFormedInputFailsAsWhenDecodedWhole(item: String) {
     let bytes = hex(item.filter { $0 != " " })
@@ -178,8 +174,7 @@ import Testing
     #expect(streamed.items.count == RFC8949AppendixATests.rows.count)
   }
 
-  /// A fault inside a counted array or map is cut short, not malformed or too deep, until the bytes could hold what it
-  /// counts, as decoding it whole finds; one more byte makes it throw.
+  /// A fault inside a counted array or map is cut short, not malformed or too deep, until the bytes could hold what it counts, as decoding it whole finds; one more byte makes it throw.
   @Test(arguments: [
     ("83 00 1c", 2, CBORError.malformed("Reserved additional information 28")),
     ("84 ff 00 02", 2, .malformed("Break outside an indefinite-length item")),
@@ -198,9 +193,7 @@ import Testing
     #expect(throws: error) { try decoder.next() }
   }
 
-  /// A fault inside an item that has not ended, with no count in the way, throws as soon as its bytes are in, not
-  /// once the item would end: nesting too deep, a break where an indefinite map's value goes, a two-byte simple value
-  /// below 32, and a chunk of an indefinite-length string that is itself indefinite or of another type.
+  /// A fault inside an item that has not ended, with no count in the way, throws as soon as its bytes are in, not once the item would end: nesting too deep, a break where an indefinite map's value goes, a two-byte simple value below 32, and a chunk of an indefinite-length string that is itself indefinite or of another type.
   @Test(arguments: [
     ("81 81", 1, CBORError.nestingTooDeep),
     ("82 bf 01 ff", CBORDecodingOptions.defaultMaxDepth, .malformed("Break outside an indefinite-length item")),
@@ -216,8 +209,7 @@ import Testing
     #expect(throws: error) { try decoder.next() }
   }
 
-  /// A count no input could hold waits however many bytes follow, a break among them, as a length that never arrives
-  /// does: the caller's bound on ``CBORSequenceDecoder/bufferedByteCount`` ends it.
+  /// A count no input could hold waits however many bytes follow, a break among them, as a length that never arrives does: the caller's bound on ``CBORSequenceDecoder/bufferedByteCount`` ends it.
   @Test func aCountNoInputCouldHoldWaits() throws {
     var decoder = CBORSequenceDecoder()
     decoder.append(hex("9bffffffffffffffffff"))
@@ -234,8 +226,7 @@ import Testing
     #expect(throws: CBORError.invalidUTF8) { try decoder.next() }
   }
 
-  /// The decoder does not skip an item it rejects, even one whose end it found: `01 02` after it, which decode, are not
-  /// read. It throws again whether bytes follow the item or the item ends the input.
+  /// The decoder does not skip an item it rejects, even one whose end it found: `01 02` after it, which decode, are not read. It throws again whether bytes follow the item or the item ends the input.
   @Test(arguments: [
     ("62 c3 28 01 02", CBORError.invalidUTF8), ("62 c3 28", .invalidUTF8), ("a2 01 00 01 00", .duplicateMapKey),
   ])
@@ -249,8 +240,7 @@ import Testing
     #expect(decoder.bufferedByteCount == bytes.count)
   }
 
-  /// One item from `next()` does not mean the bytes held one item: the caller checks that none are left, which
-  /// `CBORValue(decoding:)` does.
+  /// One item from `next()` does not mean the bytes held one item: the caller checks that none are left, which `CBORValue(decoding:)` does.
   @Test func oneItemFromNextDoesNotMeanOneItem() throws {
     let bytes = hex("a10102a10103")
     #expect(throws: CBORError.trailingBytes) { try CBORValue(decoding: bytes) }
@@ -290,8 +280,7 @@ import Testing
 
   // MARK: Callers
 
-  /// A log that grows by appending: every whole entry, then where the good part ends, whether `next()` returns `nil`
-  /// or throws at the tail. A corrupt tail behind a count not yet met, `a1 ff`, returns `nil` as a torn one does.
+  /// A log that grows by appending: every whole entry, then where the good part ends, whether `next()` returns `nil` or throws at the tail. A corrupt tail behind a count not yet met, `a1 ff`, returns `nil` as a torn one does.
   @Test func aLogKeepsTheEntriesBeforeItsTail() throws {
     let entries: [CBORValue] = [["t": 1], ["t": 2], ["t": 3]]
     let good = entries.reduce(into: Data()) { $0 += $1.encoded }
@@ -362,8 +351,7 @@ import Testing
   }
 }
 
-/// No new member of `CBORValue` may hide `Swift.sequence(first:next:)` in a caller's extension, as one named
-/// `sequence` would.
+/// No new member of `CBORValue` may hide `Swift.sequence(first:next:)` in a caller's extension, as one named `sequence` would.
 extension CBORValue {
   fileprivate static func countdown() -> [Int] {
     Array(sequence(first: 3) { $0 > 1 ? $0 - 1 : nil })

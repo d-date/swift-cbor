@@ -4,9 +4,7 @@ import Testing
 @testable import CBOR
 
 @Suite struct CBORMapEditingTests {
-  /// A map for each way a map finds a key: up to 8 keys that are not arrays,
-  /// maps or tags; a key that is one; and more than 8 entries. Each holds
-  /// `.float(1): "f"` second.
+  /// A map for each way a map finds a key: up to 8 keys that are not arrays, maps or tags; a key that is one; and more than 8 entries. Each holds `.float(1): "f"` second.
   static let maps: [CBORMap] = [
     [0: 0, .float(1): "f", "k": 2],
     [0: 0, .float(1): "f", [0]: 2, [0: 0]: 3, .tagged(1, 0): 4],
@@ -160,8 +158,7 @@ import Testing
 
   // MARK: Model
 
-  /// Keys other than arrays, maps and tags. 1.0, 0.0 and NaN are written in
-  /// both float widths, so 12 of the 15 differ.
+  /// Keys other than arrays, maps and tags. 1.0, 0.0 and NaN are written in both float widths, so 12 of the 15 differ.
   static let plainKeys: [CBORValue] = [
     .float(1), .double(1), .double(0), .float(-0.0), .float(.nan), .double(.nan), 0, 1, -1, 2, "a", "b",
     .bytes(Data("a".utf8)), true, .null,
@@ -173,11 +170,7 @@ import Testing
   static let rawKeys: [CBORValue] = [.raw(one), [.raw(one)]]
   static let keys = plainKeys + containerKeys + rawKeys
 
-  /// Random appends, updates, removals and lookups, on a map and on copies
-  /// of it mutated apart, each checked against a list of pairs. A map starts
-  /// with up to 12 entries, either side of the 8 beyond which it indexes its
-  /// keys, and every other sequence draws no array, map or tag key, so that a
-  /// map also outgrows 8 entries without one.
+  /// Random appends, updates, removals and lookups, on a map and on copies of it mutated apart, each checked against a list of pairs. A map starts with up to 12 entries, either side of the 8 beyond which it indexes its keys, and every other sequence draws no array, map or tag key, so that a map also outgrows 8 entries without one.
   @Test func editsMatchAListOfPairs() throws {
     var random = SplitMix64(state: 0x00C0_FFEE)
     for sequence in 0..<2_000 {
@@ -260,9 +253,7 @@ private struct SplitMix64: RandomNumberGenerator {
   }
 }
 
-/// Whether the map's private index is the one it would have built by
-/// appending its entries one by one: positions beyond 8 entries, else the
-/// hashes once a key is an array, a map or a tag, else none.
+/// Whether the map's private index is the one it would have built by appending its entries one by one: positions beyond 8 entries, else the hashes once a key is an array, a map or a tag, else none.
 ///
 /// The index is not observable but for speed, so this reads it by reflection.
 private func indexMatchesEntries(_ map: CBORMap) -> Bool {
