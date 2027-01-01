@@ -94,14 +94,18 @@ public struct CBORSequenceDecoder: Sendable {
   private let options: CBORDecodingOptions
   private var buffer: [UInt8] = []
   /// Where the bytes ``next()`` has not returned as items begin in `buffer`.
-  private var start = 0
+  /// Lowering it means they moved, which `work` counts.
+  private var start = 0 {
+    didSet { if start < oldValue { work &+= buffer.count - start } }
+  }
   /// How far the item at `start` has been followed.
   private var scanner = ItemEndScanner()
   /// What ``next()`` threw, which it throws again.
   private var failure: CBORError?
-  /// The bytes compaction has moved plus the bytes the scanner has followed,
-  /// which the tests bound by the bytes appended to prove both linear. One
-  /// addition per call, wrapping, so that it never traps.
+  /// The bytes compaction has moved plus the bytes the scanner has read,
+  /// which the tests bound by the bytes appended to prove both linear. Counted
+  /// where every move and read must pass, lowering `start` and reading a byte,
+  /// so that one added anywhere counts. Wrapping, so that it never traps.
   private(set) var work = 0
 
   /// A decoder with nothing buffered that reads each item under `options`, as
@@ -116,7 +120,6 @@ public struct CBORSequenceDecoder: Sendable {
     // Moving the bytes not yet returned costs no more than the bytes returned
     // since the last move, however often the caller appends.
     if start > 0, start >= buffer.count - start {
-      work &+= buffer.count - start
       buffer.removeFirst(start)
       start = 0
     }
@@ -142,9 +145,9 @@ public struct CBORSequenceDecoder: Sendable {
     if let failure { throw failure }
     guard start < buffer.count else { return nil }
     let (start, options) = (start, options)
-    let followed = scanner.scanned
-    let step = buffer.withUnsafeBytes { scanner.scan(UnsafeRawBufferPointer(rebasing: $0[start...]), options: options) }
-    work &+= scanner.scanned - followed
+    let step = buffer.withUnsafeBytes {
+      scanner.scan(UnsafeRawBufferPointer(rebasing: $0[start...]), options: options, reads: &work)
+    }
     guard step == .decode else { return nil }
     let read = try withBytes(of: buffer) { (buffer) throws(CBORError) -> (CBORValue, Int)? in
       var decoder = CBORValueDecoder(data: UnsafeRawBufferPointer(rebasing: buffer[start...]), options: options)
@@ -202,15 +205,20 @@ private struct ItemEndScanner: Sendable {
   /// String content still to pass over.
   private var content: UInt64 = 0
   /// How many bytes past the item's start have been followed.
-  private(set) var scanned = 0
+  private var scanned = 0
   /// How many bytes the decoder needs before it reads into the open arrays
   /// and maps, each of which it first checks could fit in the bytes it has.
   private var required = 0
 
   /// `.decode` once the item has ended, or has come to a byte the decoder
   /// rejects however the input goes on and the decoder would read that far.
-  /// O(1) for each byte it has not followed before.
-  mutating func scan(_ bytes: UnsafeRawBufferPointer, options: CBORDecodingOptions) -> Step {
+  /// O(1) for each byte it has not followed before. Adds each byte it reads to
+  /// `reads`.
+  mutating func scan(_ bytes: UnsafeRawBufferPointer, options: CBORDecodingOptions, reads: inout Int) -> Step {
+    func read(_ index: Int) -> UInt8 {
+      reads &+= 1
+      return bytes[index]
+    }
     // A fault stays where it is, so later calls come back to it at once.
     var fault: Step { bytes.count >= required ? .decode : .needsMoreBytes }
     while true {
@@ -223,7 +231,7 @@ private struct ItemEndScanner: Sendable {
         continue
       }
       guard scanned < bytes.count else { return .needsMoreBytes }
-      let initial = bytes[scanned]
+      let initial = read(scanned)
       let (major, info) = (initial >> 5, initial & 0x1F)
       if initial == 0xFF {
         switch open.last {
@@ -257,7 +265,7 @@ private struct ItemEndScanner: Sendable {
       guard argumentBytes < bytes.count - scanned else { return .needsMoreBytes }
       var argument = argumentBytes == 0 ? UInt64(info) : 0
       for index in 0..<argumentBytes {
-        argument = argument << 8 | UInt64(bytes[scanned + 1 + index])
+        argument = argument << 8 | UInt64(read(scanned + 1 + index))
       }
       // §3.3: the two-byte form of simple values 0-31 is not well-formed.
       if major == 7, info == 24, argument < 32 { return fault }
