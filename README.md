@@ -17,6 +17,7 @@ decoded.mapValue?[1]?.intValue  // 2
 - `CBORValue` equality is the data model's (§5.6.1), so a map cannot hold two keys the RFC calls duplicates: `1.0` in half, single and double precision is one key, `-0.0` is `0.0`, and two maps with the same pairs in another order are equal. Integers and floats stay apart. Compare `encoded` to tell equal values apart on the wire.
 - `CBORDecodingOptions` sets `maxDepth` and `allowsIndefiniteLength`; a protocol that forbids indefinite lengths passes `false`.
 - `deterministicEncoding()` writes Core Deterministic Encoding (§4.2.1). `encoded` writes definite lengths in the order the map holds.
+- `description` prints a value in diagnostic notation (§8), such as `{1: h'01ff', "a": [2.5, null]}`, escaped to ASCII so that it is safe in a log or a terminal.
 - Decoding takes `Data`, `[UInt8]` or any `ContiguousBytes` and reads the bytes where they are.
 - Decoding throws `CBORError`; trailing bytes after the item are an error.
 
