@@ -76,9 +76,10 @@ extension CBORValue {
 /// ```swift
 /// var decoder = CBORSequenceDecoder()
 /// for try await chunk in chunks {
+///   // Checked before appending, so that the decoder never holds more.
+///   guard decoder.bufferedByteCount + chunk.count <= 1 << 20 else { throw TooLarge() }
 ///   decoder.append(chunk)
 ///   while let item = try decoder.next() { handle(item) }
-///   guard decoder.bufferedByteCount <= 1 << 20 else { throw TooLarge() }
 /// }
 /// // A sequence has no end marker: bytes left over are a last item cut short.
 /// guard decoder.bufferedByteCount == 0 else { throw CBORError.truncated }
@@ -87,7 +88,8 @@ extension CBORValue {
 /// The decoder copies the bytes it is given and keeps those ``next()`` has not
 /// returned as items, so once ``next()`` returns `nil` it holds part of one
 /// item. A head can declare a length that never arrives, such as a byte string
-/// of 2^62 bytes, so the caller bounds ``bufferedByteCount``. Finding where an
+/// of 2^62 bytes, so the caller bounds ``bufferedByteCount`` plus each chunk
+/// before appending it, which also bounds the largest item. Finding where an
 /// item ends costs O(1) for each byte and each call, however the bytes are
 /// split, and each item is decoded once, when its last byte is in.
 public struct CBORSequenceDecoder: Sendable {

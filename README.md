@@ -31,14 +31,14 @@ A CBOR Sequence is zero or more items written back to back, such as an `applicat
 let items = try [CBORValue](decodingSequence: payload)
 ```
 
-`CBORSequenceDecoder` reads one as it arrives. Bound the bytes it holds, and check that none are left when the input ends:
+`CBORSequenceDecoder` reads one as it arrives. Check each chunk against the bound before appending it, so that the decoder never holds more, and check that no bytes are left when the input ends:
 
 ```swift
 var decoder = CBORSequenceDecoder()
 for try await chunk in chunks {
+  guard decoder.bufferedByteCount + chunk.count <= 1 << 20 else { throw TooLarge() }
   decoder.append(chunk)
   while let item = try decoder.next() { handle(item) }
-  guard decoder.bufferedByteCount <= 1 << 20 else { throw TooLarge() }
 }
 guard decoder.bufferedByteCount == 0 else { throw CBORError.truncated }
 ```
