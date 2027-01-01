@@ -104,7 +104,7 @@ import Testing
   @Test(arguments: [
     "a2 01 01 01 02", "bf 01 01 01 02 ff", "a2 61 61 00 61 61 01", "a2 f9 7e00 01 f9 7e00 02", "a2 80 00 80 01",
     "a2 a2 01 02 03 04 00 a2 03 04 01 02 05", "a2 f9 3c00 01 fb 3ff0000000000000 02", "a2 f9 0000 01 f9 8000 02",
-    "a2 f9 7e00 01 fa 7fc00000 02", "a2 f9 7e00 01 f9 fe00 02",
+    "a2 f9 7e00 01 fa 7fc00000 02",
   ])
   func aDuplicateKeyIsRejected(item: String) {
     #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: hex(item.filter { $0 != " " })) }
@@ -224,15 +224,57 @@ import Testing
     #expect(CBORValue.float(1) != .unsigned(1))
   }
 
-  /// §5.6.1: NaNs are equal when their significands are, the sign aside.
-  @Test func aNaNIsKnownByItsSignificand() {
-    let quiet = CBORValue.float(Float(bitPattern: 0x7FC0_0000))
-    for same in [CBORValue.double(Double(bitPattern: 0x7FF8_0000_0000_0000)), .float(Float(bitPattern: 0xFFC0_0000))] {
-      #expect(quiet == same)
-      #expect(quiet.hashValue == same.hashValue)
+  /// §5.6.1 as erratum 8589 corrects it: NaNs are equal when their signs and
+  /// their significands are, in any width.
+  @Test func aNaNIsKnownByItsSignAndSignificand() throws {
+    let positive = try ["f97e00", "fa7fc00000", "fb7ff8000000000000"].map { try CBORValue(decoding: hex($0)) }
+    let negative = try ["f9fe00", "faffc00000", "fbfff8000000000000"].map { try CBORValue(decoding: hex($0)) }
+    for widths in [positive, negative] {
+      for a in widths {
+        for b in widths {
+          #expect(a == b)
+          #expect(a.hashValue == b.hashValue)
+        }
+      }
     }
-    #expect(quiet != .float(Float(bitPattern: 0x7FC0_0001)))
-    #expect(CBORValue.float(Float(bitPattern: 0x7F80_0001)) == .double(Double(bitPattern: 0x7FF0_0000_2000_0000)))
+    for a in positive {
+      for b in negative {
+        #expect(a != b)
+      }
+    }
+  }
+
+  @Test func aNaNPayloadKeepsItsSign() {
+    let signalling = CBORValue.float(Float(bitPattern: 0x7F80_0001))
+    let wide = CBORValue.double(Double(bitPattern: 0x7FF0_0000_2000_0000))
+    #expect(signalling == wide)
+    #expect(signalling.hashValue == wide.hashValue)
+    #expect(signalling != .float(Float(bitPattern: 0xFF80_0001)))
+    #expect(signalling != .double(Double(bitPattern: 0xFFF0_0000_2000_0000)))
+    #expect(CBORValue.float(Float(bitPattern: 0x7FC0_0001)) != .float(Float(bitPattern: 0xFFC0_0001)))
+    #expect(CBORValue.double(Double(bitPattern: 0x7FF0_0000_0000_0001)) != .double(Double(bitPattern: 0xFFF0_0000_0000_0001)))
+    #expect(CBORValue.float(Float(bitPattern: 0x7FC0_0000)) != .float(Float(bitPattern: 0x7FC0_0001)))
+  }
+
+  @Test func nanKeysOfBothSignsDecode() throws {
+    let map = try #require(try CBORValue(decoding: hex("a2f97e0001f9fe0002")).mapValue)
+    #expect(map.count == 2)
+    #expect(map[.double(Double(bitPattern: 0x7FF8_0000_0000_0000))] == 1)
+    #expect(map[.double(Double(bitPattern: 0xFFF8_0000_0000_0000))] == 2)
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: hex("a2f97e0001fa7fc0000002")) }
+    #expect(throws: CBORError.duplicateMapKey) { try CBORValue(decoding: hex("a2f9fe0001fbfff800000000000002")) }
+  }
+
+  /// Either side of the size at which a map indexes its keys.
+  @Test func aMapHoldsANaNOfEachSign() throws {
+    let entries = [(CBORValue.float(Float(bitPattern: 0x7FC0_0000)), CBORValue(1)), (.float(Float(bitPattern: 0xFFC0_0000)), 2)] + (3..<12).map { (CBORValue($0), CBORValue($0)) }
+    for count in 2...entries.count {
+      var map = try CBORMap(entries.prefix(count))
+      #expect(map[.double(Double(bitPattern: 0x7FF8_0000_0000_0000))] == 1)
+      #expect(map[.double(Double(bitPattern: 0xFFF8_0000_0000_0000))] == 2)
+      #expect(throws: CBORError.duplicateMapKey) { try map.append(.double(Double(bitPattern: 0xFFF8_0000_0000_0000)), 9) }
+      #expect(map.count == count)
+    }
   }
 
   @Test func mapsCompareAsSetsOfPairs() {
@@ -321,6 +363,11 @@ import Testing
   @Test(arguments: shortestFloats)
   func floatsUseTheShortestExactWidth(value: CBORValue, expected: String) throws {
     #expect(try value.deterministicEncoding() == hex(expected))
+  }
+
+  @Test func nanKeysOfBothSignsAreBothWritten() throws {
+    let map = try CBORMap([(.double(Double(bitPattern: 0xFFF8_0000_0000_0000)), 2), (.float(Float(bitPattern: 0x7FC0_0000)), 1)])
+    #expect(try CBORValue.map(map).deterministicEncoding() == hex("a2f97e0001f9fe0002"))
   }
 
   @Test func floatKeysOfOneValueCollide() throws {
