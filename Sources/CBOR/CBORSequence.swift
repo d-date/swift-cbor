@@ -87,8 +87,8 @@ extension CBORValue {
 /// The decoder copies the bytes it is given and keeps those ``next()`` has not
 /// returned as items, so once ``next()`` returns `nil` it holds part of one
 /// item. A head can declare a length that never arrives, such as a byte string
-/// of 2^62 bytes, so the caller bounds ``bufferedByteCount``. Each byte is
-/// looked at about once to find where its item ends, however the bytes are
+/// of 2^62 bytes, so the caller bounds ``bufferedByteCount``. Finding where an
+/// item ends costs O(1) for each byte and each call, however the bytes are
 /// split, and each item is decoded once, when its last byte is in.
 public struct CBORSequenceDecoder: Sendable {
   private let options: CBORDecodingOptions
@@ -102,10 +102,10 @@ public struct CBORSequenceDecoder: Sendable {
   private var scanner = ItemEndScanner()
   /// What ``next()`` threw, which it throws again.
   private var failure: CBORError?
-  /// The bytes compaction has moved plus the bytes the scanner has read,
-  /// which the tests bound by the bytes appended to prove both linear. Counted
-  /// where every move and read must pass, lowering `start` and reading a byte,
-  /// so that one added anywhere counts. Wrapping, so that it never traps.
+  /// The bytes compaction moves each time it lowers `start`, plus the bytes
+  /// the scanner and the decoder read, which the tests bound by the bytes
+  /// appended to prove the decoder linear. The buffer's own growth is not
+  /// counted: `Array` grows geometrically. Wrapping, so that it never traps.
   private(set) var work = 0
 
   /// A decoder with nothing buffered that reads each item under `options`, as
@@ -151,6 +151,7 @@ public struct CBORSequenceDecoder: Sendable {
     guard step == .decode else { return nil }
     let read = try withBytes(of: buffer) { (buffer) throws(CBORError) -> (CBORValue, Int)? in
       var decoder = CBORValueDecoder(data: UnsafeRawBufferPointer(rebasing: buffer[start...]), options: options)
+      defer { work &+= decoder.offset }
       do throws(CBORError) {
         return (try decoder.decode(), decoder.offset)
       } catch .truncated {
