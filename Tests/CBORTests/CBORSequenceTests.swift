@@ -111,14 +111,14 @@ import Testing
     #expect(decoder.bufferedByteCount == bytes.count)
   }
 
-  @Test func validityAndOptionsApplyToEachItem() {
+  @Test func validityAndOptionsApplyToEachItem() throws {
     #expect(throws: CBORError.invalidUTF8) { try sequence("01 62 c3 28 02") }
     #expect(throws: CBORError.duplicateMapKey) { try sequence("01 a2 01 00 01 00") }
     #expect(throws: CBORError.indefiniteLengthNotAllowed) {
       try sequence("01 9f ff", CBORDecodingOptions(allowsIndefiniteLength: false))
     }
     // Depth counts from each item's top level, not from the sequence.
-    #expect(throws: Never.self) { try sequence("81 80 81 80 81 80", CBORDecodingOptions(maxDepth: 2)) }
+    #expect(try sequence("81 80 81 80 81 80", CBORDecodingOptions(maxDepth: 2)) == [[[]], [[]], [[]]])
     #expect(throws: CBORError.nestingTooDeep) { try sequence("81 80 81 81 80", CBORDecodingOptions(maxDepth: 2)) }
     let shallow = CBORDecodingOptions(maxDepth: 2)
     #expect(Self.stream(hex("8180818180"), pieceSize: 1, options: shallow).error == .nestingTooDeep)
