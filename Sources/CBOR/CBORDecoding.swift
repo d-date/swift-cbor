@@ -18,6 +18,9 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
   /// more elements or entries than the bytes left could hold. Empty input and a
   /// length beyond `Int` are truncated too, the latter because no buffer could
   /// hold it, which keeps the case the same on 32-bit and 64-bit platforms.
+  /// Empty input to ``Swift/Array/init(decodingSequence:options:)`` is the
+  /// empty sequence instead, and ``CBORSequenceDecoder/next()`` returns `nil`
+  /// for an item cut short.
   case truncated
 
   /// The input is not well-formed (RFC 8949 Appendix F) however it continues:
@@ -73,7 +76,8 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
   }
 }
 
-/// How strictly ``CBORValue/init(decoding:options:)`` reads its input.
+/// How strictly ``CBORValue/init(decoding:options:)`` reads its input, and
+/// the CBOR Sequence decoders each item.
 ///
 /// Well-formedness (RFC 8949 §3, Appendix F) is always required, and so are
 /// the validity checks of §5.3: text strings must be valid UTF-8 and a map
