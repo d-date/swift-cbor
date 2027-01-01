@@ -36,3 +36,10 @@ decoded.mapValue?[1]?.intValue  // 2
 
 - ``CBORDecodingOptions``
 - ``CBORError``
+
+### Diagnostic notation
+
+- ``CBORValue/description``
+- ``CBORMap/description``
+- ``CBORSimpleValue/description``
+- ``CBORRawItem/description``

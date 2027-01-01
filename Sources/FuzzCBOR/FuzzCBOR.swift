@@ -18,6 +18,11 @@ public func fuzzCBOR(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
   guard CBORValue.raw(item).encoded == bytes else {
     preconditionFailure("A raw item of \(bytes as NSData) was not written as it is")
   }
+  // The raw item prints from the input, the value from its own encoding, which can differ in lengths and widths
+  // only.
+  guard item.description == value.description else {
+    preconditionFailure("The raw item and the value of \(bytes as NSData) print differently")
+  }
 
   let encoded = value.encoded
   guard let decoded = try? CBORValue(decoding: encoded), decoded == value, decoded.encoded == encoded else {
