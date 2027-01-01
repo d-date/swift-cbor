@@ -38,6 +38,15 @@ public func fuzzCBOR(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
   else {
     preconditionFailure("Deterministic encoding of \(bytes as NSData) does not round-trip")
   }
+
+  // Preferred serialization is the deterministic encoding without the sorting, so it is as long. The diagnostic
+  // notation shows map order and the sign of zero, not widths.
+  let preferred = value.preferredEncoding
+  guard preferred.count == deterministic.count, let back = try? CBORValue(decoding: preferred), back == value,
+    back.description == value.description, back.preferredEncoding == preferred
+  else {
+    preconditionFailure("Preferred encoding of \(bytes as NSData) does not round-trip")
+  }
   return 0
 }
 
