@@ -12,6 +12,8 @@
 ///
 /// Equality and hashing are those of the generic data model (§5.6.1), so a map holds no two keys the RFC calls duplicates: ``float(_:)`` and ``double(_:)`` compare by number, so `.float(1) == .double(1)` and `0.0 == -0.0`, and a NaN equals any NaN with the same sign and significand; maps compare as sets of pairs; ``text(_:)`` compares by UTF-8 bytes rather than Swift's canonical equivalence. Integers stay apart from floats: `.unsigned(1) != .float(1)`. Equal values can differ on the wire; compare ``encoded`` to tell them apart.
 ///
+/// Tags 2 and 3 stay tags, as in the basic generic data model (§3.4.3): a bignum is not the integer of its value, so `.tagged(2, .bytes(Data([5])))` is not `5`, a map can hold both as keys, and `2(h'0005')` is a third key.
+///
 /// An integer literal is an `Int64`, so the integers of major types 0 and 1 beyond its range, up to `2^64 - 1` and down to `-2^64`, are written with ``unsigned(_:)`` and ``negative(_:)`` or a typed integer; see ``init(integerLiteral:)``.
 @frozen
 public enum CBORValue: Sendable {
