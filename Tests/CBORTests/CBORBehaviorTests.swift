@@ -62,7 +62,8 @@ import Testing
   }
 
   /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes
-  /// and encodes a value at the default depth.
+  /// and encodes a value at the default depth. Under WASI it runs on the main
+  /// stack, since wasip1 has no threads.
   @Test func theDefaultDepthFitsASmallStack() async throws {
     let deepestArray = Data(repeating: 0x81, count: 63) + hex("80")
     let deepestMap = Data((0..<31).flatMap { _ in [0xA1, 0x00] }) + hex("a0")
@@ -78,7 +79,11 @@ import Testing
         continuation.resume()
       }
       thread.stackSize = 512 * 1024
-      thread.start()
+      #if os(WASI)
+        thread.main()
+      #else
+        thread.start()
+      #endif
     }
   }
 
