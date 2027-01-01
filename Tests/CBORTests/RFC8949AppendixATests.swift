@@ -7,13 +7,13 @@ import Testing
 @Suite struct RFC8949AppendixATests {
   /// Which encoders produce the row's bytes from its value.
   enum Encoding {
-    /// `encoded` and `deterministicEncoding()` both.
+    /// `encoded`, `preferredEncoding` and `deterministicEncoding()`.
     case both
     /// `encoded` only: the row spells a float wider than it needs.
     case wide
-    /// `deterministicEncoding()` only: the row holds a half-precision float.
+    /// `preferredEncoding` and `deterministicEncoding()`: the row holds a half-precision float.
     case shortest
-    /// Neither: the row is indefinite-length.
+    /// None of them: the row is indefinite-length.
     case decodeOnly
   }
 
@@ -173,6 +173,21 @@ import Testing
   @Test(arguments: rows.filter { $0.encoding == .both || $0.encoding == .shortest })
   func encodesDeterministically(row: Row) throws {
     #expect(try row.value.deterministicEncoding() == hex(row.hex))
+  }
+
+  @Test(arguments: rows.filter { $0.encoding == .both || $0.encoding == .shortest })
+  func encodesPreferred(row: Row) throws {
+    #expect(row.value.preferredEncoding == hex(row.hex))
+    #expect(try CBORValue(decoding: hex(row.hex)).preferredEncoding == hex(row.hex))
+  }
+
+  /// A float the row spells wide is written in the width of the row that spells it shortest.
+  @Test(arguments: rows.filter { $0.encoding == .wide })
+  func narrowsWideFloats(row: Row) throws {
+    let shortest = try #require(Self.rows.first { $0.encoding == .shortest && $0.diagnostic == row.diagnostic })
+    #expect(row.value.preferredEncoding == hex(shortest.hex))
+    #expect(try row.value.deterministicEncoding() == hex(shortest.hex))
+    #expect(try CBORValue(decoding: hex(row.hex)).preferredEncoding == hex(shortest.hex))
   }
 
   /// A definite-length item without half precision is written back as it came.
