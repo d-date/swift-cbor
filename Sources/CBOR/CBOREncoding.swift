@@ -99,10 +99,11 @@ extension CBORValue {
     case .text(let value):
       Self.headSize(UInt64(value.utf8.count)) + value.utf8.count
     case .array(let elements):
-      elements.reduce(Self.headSize(UInt64(elements.count))) { $0 + $1.size(form) }
+      // Indices rather than an iterator, which would retain the storage.
+      elements.indices.reduce(Self.headSize(UInt64(elements.count))) { $0 + elements[$1].size(form) }
     case .map(let map):
-      map.reduce(Self.headSize(UInt64(map.count))) {
-        $0 + $1.key.size(form) + $1.value.size(form)
+      map.entries.indices.reduce(Self.headSize(UInt64(map.count))) {
+        $0 + map.entries[$1].key.size(form) + map.entries[$1].value.size(form)
       }
     case .tagged(let tag, let value):
       Self.headSize(tag) + value.size(form)
@@ -156,17 +157,17 @@ extension CBORValue {
       }
     case .array(let elements):
       output.writeHead(majorType: 4, argument: UInt64(elements.count))
-      for element in elements {
-        try element.write(to: &output, form: form)
+      for index in elements.indices {
+        try elements[index].write(to: &output, form: form)
       }
     case .map(let map):
       output.writeHead(majorType: 5, argument: UInt64(map.count))
       if form == .deterministic {
         try Self.writeSorted(map, to: &output)
       } else {
-        for entry in map {
-          try entry.key.write(to: &output, form: form)
-          try entry.value.write(to: &output, form: form)
+        for index in map.entries.indices {
+          try map.entries[index].key.write(to: &output, form: form)
+          try map.entries[index].value.write(to: &output, form: form)
         }
       }
     case .tagged(let tag, let value):
@@ -203,34 +204,57 @@ extension CBORValue {
   }
 
   /// Writes the entries of `map` with their keys in bytewise order of the keys' encodings: written as they come, then moved if they are out of order.
+  ///
+  /// Where each entry was written is a temporary allocation, which the standard library puts on the stack up to 1,024 bytes (32 entries on a 64-bit platform) and on the heap beyond.
   private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
     let start = output.offset
-    var spans: [(key: Range<Int>, entry: Range<Int>)] = []
-    spans.reserveCapacity(map.count)
-    for entry in map {
-      let begin = output.offset
-      try entry.key.write(to: &output, form: .deterministic)
-      let keyEnd = output.offset
-      try entry.value.write(to: &output, form: .deterministic)
-      spans.append((begin..<keyEnd, begin..<output.offset))
-    }
-    let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
-    func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
-      let common = min(a.count, b.count)
-      for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
-        return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+    try withUnsafeTemporaryAllocation(of: (key: Range<Int>, entry: Range<Int>).self, capacity: map.count) { (spans) throws(CBORError) in
+      for index in map.entries.indices {
+        let begin = output.offset
+        try map.entries[index].key.write(to: &output, form: .deterministic)
+        let keyEnd = output.offset
+        try map.entries[index].value.write(to: &output, form: .deterministic)
+        spans.initializeElement(at: index, to: (begin..<keyEnd, begin..<output.offset))
       }
-      return a.count < b.count
+      let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
+      func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+        let common = min(a.count, b.count)
+        for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
+          return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+        }
+        return a.count < b.count
+      }
+      guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
+      var sorted = spans  // the pointer, not the elements
+      sorted.sort { precedes($0.key, $1.key) }
+      move(sorted, from: start, in: output)
     }
-    guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
-    let sorted = spans.sorted { precedes($0.key, $1.key) }
-    let original = [UInt8](bytes[start..<output.offset])
-    var cursor = start
-    for span in sorted {
-      let length = span.entry.count
-      let from = span.entry.lowerBound - start
-      original.withUnsafeBytes { output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: $0[from..<from + length])) }
-      cursor += length
+  }
+
+  /// Writes the entries that `sorted` locates after `start` in `output` back from `start`, in the order of `sorted`.
+  ///
+  /// The copy of the entries that they are read from is a temporary allocation up to 1,024 bytes, which the standard library puts on the stack, and an array beyond. It is made here rather than in `writeSorted(_:to:)`, whose frame stays on the stack at each level of nesting.
+  private static func move(_ sorted: UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>, from start: Int, in output: CBORWriter) {
+    let written = UnsafeRawBufferPointer(start: output.base + start, count: output.offset - start)
+    func move(from original: UnsafeRawBufferPointer) {
+      var cursor = start
+      for index in sorted.indices {
+        let entry = sorted[index].entry
+        output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: original[entry.lowerBound - start..<entry.upperBound - start]))
+        cursor += entry.count
+      }
+    }
+    // Past 1,024 bytes the copy is on the heap either way. An array asks
+    // malloc for the bytes it holds, where the temporary allocation asks for
+    // an aligned block, which the benchmarks' allocation count reports at its
+    // rounded-up size.
+    if written.count > 1_024 {
+      [UInt8](written).withUnsafeBytes(move)
+    } else {
+      withUnsafeTemporaryAllocation(byteCount: written.count, alignment: 1) { original in
+        original.copyMemory(from: written)
+        move(from: UnsafeRawBufferPointer(original))
+      }
     }
   }
 

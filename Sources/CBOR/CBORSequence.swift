@@ -133,7 +133,7 @@ public struct CBORSequenceDecoder: Sendable {
         throw error
       }
     }
-    scanner = ItemEndScanner()
+    scanner.reset()
     guard let (item, count) = read else {
       // The scanner saw an end the decoder did not. Reading again from the
       // item's start is slower but still right.
@@ -253,6 +253,14 @@ private struct ItemEndScanner: Sendable {
       }
       if content == 0, open.count == depth, endItem() { return .decode }
     }
+  }
+
+  /// Starts over at the next item, keeping the room `open` has grown to.
+  mutating func reset() {
+    open.removeAll(keepingCapacity: true)
+    content = 0
+    scanned = 0
+    required = 0
   }
 
   /// Notes that the decoder reads the container just begun only once `count` bytes follow its head.

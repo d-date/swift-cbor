@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs every benchmark in its own process and prints p50 wall clock, mallocs, bytes allocated and
-# peak resident memory per benchmark, then the geometric mean over decode and encode of
-# workloads 1-5.
+# Runs every benchmark in its own process and prints p50 wall clock, mallocs, bytes allocated,
+# peak resident memory, instructions, retains, releases and object allocations per benchmark,
+# then the geometric mean over decode and encode of workloads 1-5.
 #   ./run.sh                    all libraries, REPEAT=3 alternating sweeps, median of the sweeps
 #   ./run.sh 'swift-cbor'       only benchmarks whose name matches this regex
 #   REPEAT=5 ./run.sh
@@ -43,8 +43,12 @@ for sweep in $(seq "$repeat"); do
         else if (metric == "Malloc(total)") mallocs = $11
         else if (metric == "Malloc(bytestotal)") bytes = $11
         else if (metric == "Memory(residentpeak)") rss = $11
+        else if (metric == "Instructions") instructions = $11
+        else if (metric == "Retains") retains = $11
+        else if (metric == "Releases") releases = $11
+        else if (metric == "Objectallocs") objects = $11
       }
-      END { print name "\t" sweep "\t" time "\t" mallocs "\t" bytes "\t" rss "\t" runs }
+      END { print name "\t" sweep "\t" time "\t" mallocs "\t" bytes "\t" rss "\t" runs "\t" instructions "\t" retains "\t" releases "\t" objects }
     ' "$out/Current_run.influx.csv" >>"$out/samples.tsv"
   done
 done
@@ -54,7 +58,10 @@ awk -F'\t' '
     for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j >= 1 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t }
     return n % 2 ? a[(n + 1) / 2] : (a[n / 2] + a[n / 2 + 1]) / 2
   }
-  { k = $1; c[k]++; t[k, c[k]] = $3; m[k, c[k]] = $4; b[k, c[k]] = $5; r[k, c[k]] = $6; runs[k] = $7; order[k] = NR }
+  {
+    k = $1; c[k]++; t[k, c[k]] = $3; m[k, c[k]] = $4; b[k, c[k]] = $5; r[k, c[k]] = $6; runs[k] = $7; order[k] = NR
+    ins[k, c[k]] = $8; ret[k, c[k]] = $9; rel[k, c[k]] = $10; obj[k, c[k]] = $11
+  }
   END {
     for (k in c) {
       n = c[k]
@@ -63,16 +70,20 @@ awk -F'\t' '
       for (i = 1; i <= n; i++) a[i] = m[k, i]; mal[k] = median(a, n)
       for (i = 1; i <= n; i++) a[i] = b[k, i]; byt[k] = median(a, n)
       for (i = 1; i <= n; i++) a[i] = r[k, i]; rss[k] = median(a, n)
+      for (i = 1; i <= n; i++) a[i] = ins[k, i]; instr[k] = median(a, n)
+      for (i = 1; i <= n; i++) a[i] = ret[k, i]; retains[k] = median(a, n)
+      for (i = 1; i <= n; i++) a[i] = rel[k, i]; releases[k] = median(a, n)
+      for (i = 1; i <= n; i++) a[i] = obj[k, i]; objects[k] = median(a, n)
     }
     n = 0
     for (k in c) names[++n] = k
     for (i = 2; i <= n; i++) { v = names[i]; for (j = i - 1; j >= 1 && names[j] > v; j--) names[j + 1] = names[j]; names[j + 1] = v }
-    printf "%-44s %12s %12s %9s %12s %9s\n", "benchmark", "p50 ns", "range ns", "mallocs", "bytes", "peak MiB"
+    printf "%-44s %12s %12s %9s %12s %9s %12s %9s %9s %9s\n", "benchmark", "p50 ns", "range ns", "mallocs", "bytes", "peak MiB", "instructions", "retains", "releases", "objects"
     for (i = 1; i <= n; i++) {
       k = names[i]
-      printf "%-44s %12d %6d-%-6d %9d %12d %9.1f\n", k, time[k], lo[k], hi[k], mal[k], byt[k], rss[k] / 1048576
+      printf "%-44s %12d %6d-%-6d %9d %12d %9.1f %12d %9d %9d %9d\n", k, time[k], lo[k], hi[k], mal[k], byt[k], rss[k] / 1048576, instr[k], retains[k], releases[k], objects[k]
       split(k, p, "/")
-      if (p[2] == "decode" || p[2] == "encode") {
+      if ((p[2] == "decode" || p[2] == "encode") && p[1] ~ /^[1-5][ab]?-/) {
         lib = p[3]; gm[lib] += log(time[k]); gc[lib]++; gmal[lib] += mal[k]; gbytes[lib] += byt[k]
       }
     }

@@ -61,9 +61,15 @@ import Testing
   }
 
   /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes and encodes a value at the default depth. Under WASI it runs on the main stack, since wasip1 has no threads.
+  ///
+  /// Deterministic encoding sorts maps of 64 entries with the sort's merge, which allocates, and keeps the positions of up to 32 entries, and a copy of up to 1,024 bytes of entries, on the stack.
   @Test func theDefaultDepthFitsASmallStack() async throws {
     let deepestArray = Data(repeating: 0x81, count: 63) + hex("80")
     let deepestMap = Data((0..<31).flatMap { _ in [0xA1, 0x00] }) + hex("a0")
+    // The 32 keys take 40 bytes and 31 of their values one byte each.
+    let padding = CBORValue.bytes(Data(count: 950))
+    #expect(Self.nestedMaps(count: 32, innermost: padding, levels: 1).sorted.encoded.count == 2 + 1_024)
+    let sortedMaps = [Self.nestedMaps(count: 64), Self.nestedMaps(count: 32, innermost: padding)]
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       let thread = Thread {
         for data in [deepestArray, deepestMap] {
@@ -72,6 +78,12 @@ import Testing
           #expect(value.hashValue == value.hashValue)
           #expect(value.encoded == data)
           #expect(try! value.deterministicEncoding() == data)
+        }
+        for (value, sorted) in sortedMaps {
+          #expect(try! CBORValue(decoding: value.encoded) == value)
+          #expect(value.hashValue == sorted.hashValue)
+          #expect(try! value.deterministicEncoding() == sorted.encoded)
+          #expect(try! sorted.deterministicEncoding() == sorted.encoded)
         }
         continuation.resume()
       }
@@ -82,6 +94,24 @@ import Testing
         thread.start()
       #endif
     }
+  }
+
+  /// Maps nested `levels` deep under their last key, by default so that the innermost items are at the default depth, each with the keys 0 to `count - 1` in an order that deterministic encoding changes; and the same maps with their keys in that encoding's order.
+  ///
+  /// The other keys hold 0, and the last key of the innermost map holds `innermost`.
+  static func nestedMaps(count: Int, innermost: CBORValue = 0, levels: Int = CBORDecodingOptions.defaultMaxDepth - 1) -> (value: CBORValue, sorted: CBORValue) {
+    // 37 is odd, so multiplying by it permutes the keys modulo a power of two.
+    let shuffled = (0..<count).map { $0 * 37 % count }
+    func map(_ keys: [Int], last: CBORValue) -> CBORValue {
+      .map(try! CBORMap(keys.map { (CBORValue($0), $0 == count - 1 ? last : 0) }))
+    }
+    var value = innermost
+    var sorted = innermost
+    for _ in 0..<levels {
+      value = map(shuffled, last: value)
+      sorted = map(Array(0..<count), last: sorted)
+    }
+    return (value, sorted)
   }
 
   // MARK: Validity

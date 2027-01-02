@@ -66,7 +66,7 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
 public struct CBORDecodingOptions: Hashable, Sendable {
   /// The deepest nesting accepted, counting the top-level item as 1; deeper input throws ``CBORError/nestingTooDeep``.
   ///
-  /// Decoding, comparing and releasing a value recurse once per level, so a large value costs stack. One level of nesting costs the sender a single byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of the attacker's choosing.
+  /// Decoding, comparing, encoding and releasing a value recurse once per level, so a large value costs stack. One level of nesting costs the sender a single byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of the attacker's choosing.
   public var maxDepth: Int
 
   /// Whether indefinite-length strings, arrays and maps (§3.2) are read; when off, they throw ``CBORError/indefiniteLengthNotAllowed``.
@@ -211,8 +211,8 @@ package struct CBORValueDecoder {
     case 5:
       // The value is read before the key is checked, as `map(_:)` does, so
       // input with both a bad value and a repeated key throws the same case.
-      var keys = CBORMap()
       guard let count = try length(info) else {
+        var keys = CBORMap()
         while let key = try decodeOrBreak() {
           try skip()
           try keys.appendUnchecked(key, .null)
@@ -220,6 +220,8 @@ package struct CBORValueDecoder {
         break
       }
       guard count <= (data.count - offset) / 2 else { throw .truncated }
+      // Sized as `map(_:)` sizes its entries, so the keys take one allocation.
+      var keys = CBORMap(minimumCapacity: reservation(for: count, bytesEach: 2))
       for _ in 0..<count {
         let key = try decode()
         try skip()

@@ -108,6 +108,13 @@
       #expect(try CBORDeserializer().deserialize(Person.self, from: value.encoded) == ann)
     }
 
+    /// A skipped map reserves room for its keys from the budget that the arrays and maps after it reserve from too.
+    @Test func containersAfterASkippedMapDecodeTheSame() throws {
+      var map = try CBORMap([("extra", .map(try CBORMap((0..<100).map { (.array([CBORValue($0)]), .array([CBORValue($0)])) })))])
+      for entry in try #require(annValue.mapValue) { try map.append(entry.key, entry.value) }
+      #expect(try CBORDeserializer().deserialize(Person.self, from: CBORValue.map(map).encoded) == ann)
+    }
+
     @Test func enumCasesAreOneEntryMaps() throws {
       let dark = try CBORSerializer().serializeToData(Shade.dark)
       #expect(try CBORValue(decoding: dark) == ["dark": [:]])
