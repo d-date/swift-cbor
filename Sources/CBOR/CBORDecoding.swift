@@ -66,7 +66,7 @@ public enum CBORError: Error, Hashable, Sendable, CustomStringConvertible {
 public struct CBORDecodingOptions: Hashable, Sendable {
   /// The deepest nesting accepted, counting the top-level item as 1; deeper input throws ``CBORError/nestingTooDeep``.
   ///
-  /// Decoding, comparing, encoding and releasing a value recurse once per level, so a large value costs stack. One level of nesting costs the sender a single byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of the attacker's choosing.
+  /// Decoding, comparing, hashing, encoding and releasing a value recurse once per level, so a large value costs stack. One level of nesting costs the sender a single byte (`81 81 81 …`), so an unbounded depth is a stack overflow on input of the attacker's choosing.
   public var maxDepth: Int
 
   /// Whether indefinite-length strings, arrays and maps (§3.2) are read; when off, they throw ``CBORError/indefiniteLengthNotAllowed``.
