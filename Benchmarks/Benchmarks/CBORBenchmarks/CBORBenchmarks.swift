@@ -76,7 +76,7 @@ final class Lazy<C: Candidate> {
   }
 }
 
-let metrics: [BenchmarkMetric] = [.wallClock, .mallocCountTotal, .mallocBytesCount, .peakMemoryResident]
+let metrics: [BenchmarkMetric] = [.wallClock, .mallocCountTotal, .mallocBytesCount, .peakMemoryResident, .instructions, .retainCount, .releaseCount, .objectAllocCount]
 
 func register(_ name: String, _ body: @escaping () throws -> Int?) {
   let tally = Tally()
@@ -129,4 +129,5 @@ let benchmarks: @Sendable () -> Void = {
     registerAll(SwiftCBORCandidate.self, workload, deterministic: true, lookup: lookup)
     registerAll(PotentCandidate.self, workload, deterministic: true, lookup: lookup)
   }
+  registerOursOnly()
 }
