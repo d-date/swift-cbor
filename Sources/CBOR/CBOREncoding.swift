@@ -204,34 +204,38 @@ extension CBORValue {
   }
 
   /// Writes the entries of `map` with their keys in bytewise order of the keys' encodings: written as they come, then moved if they are out of order.
+  ///
+  /// Where each entry was written, and the copy of the entries that moving them reads, are temporary allocations, which the standard library puts on the stack up to 1,024 bytes each (32 entries on a 64-bit platform) and on the heap beyond.
   private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
     let start = output.offset
-    var spans: [(key: Range<Int>, entry: Range<Int>)] = []
-    spans.reserveCapacity(map.count)
-    for entry in map {
-      let begin = output.offset
-      try entry.key.write(to: &output, form: .deterministic)
-      let keyEnd = output.offset
-      try entry.value.write(to: &output, form: .deterministic)
-      spans.append((begin..<keyEnd, begin..<output.offset))
-    }
-    let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
-    func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
-      let common = min(a.count, b.count)
-      for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
-        return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+    try withUnsafeTemporaryAllocation(of: (key: Range<Int>, entry: Range<Int>).self, capacity: map.count) { (spans) throws(CBORError) in
+      for index in map.entries.indices {
+        let begin = output.offset
+        try map.entries[index].key.write(to: &output, form: .deterministic)
+        let keyEnd = output.offset
+        try map.entries[index].value.write(to: &output, form: .deterministic)
+        spans.initializeElement(at: index, to: (begin..<keyEnd, begin..<output.offset))
       }
-      return a.count < b.count
-    }
-    guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
-    let sorted = spans.sorted { precedes($0.key, $1.key) }
-    let original = [UInt8](bytes[start..<output.offset])
-    var cursor = start
-    for span in sorted {
-      let length = span.entry.count
-      let from = span.entry.lowerBound - start
-      original.withUnsafeBytes { output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: $0[from..<from + length])) }
-      cursor += length
+      let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
+      func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+        let common = min(a.count, b.count)
+        for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
+          return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+        }
+        return a.count < b.count
+      }
+      guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
+      var sorted = spans  // the pointer, not the elements
+      sorted.sort { precedes($0.key, $1.key) }
+      withUnsafeTemporaryAllocation(byteCount: output.offset - start, alignment: 1) { original in
+        original.copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes[start..<output.offset]))
+        var cursor = start
+        for index in spans.indices {
+          let entry = spans[index].entry
+          output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: original[entry.lowerBound - start..<entry.upperBound - start]))
+          cursor += entry.count
+        }
+      }
     }
   }
 
