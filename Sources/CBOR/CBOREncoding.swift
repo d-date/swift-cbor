@@ -233,27 +233,15 @@ extension CBORValue {
 
   /// Writes the entries that `sorted` locates after `start` in `output` back from `start`, in the order of `sorted`.
   ///
-  /// The copy of the entries that they are read from is a temporary allocation up to 1,024 bytes, which the standard library puts on the stack, and an array beyond. It is made here rather than in `writeSorted(_:to:)`, whose frame stays on the stack at each level of nesting.
+  /// The copy of the entries that they are read from is a temporary allocation, which the standard library puts on the stack up to 1,024 bytes and on the heap beyond. It is made here rather than in `writeSorted(_:to:)`, whose frame stays on the stack at each level of nesting.
   private static func move(_ sorted: UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>, from start: Int, in output: CBORWriter) {
-    let written = UnsafeRawBufferPointer(start: output.base + start, count: output.offset - start)
-    func move(from original: UnsafeRawBufferPointer) {
+    withUnsafeTemporaryAllocation(byteCount: output.offset - start, alignment: 1) { original in
+      original.copyMemory(from: UnsafeRawBufferPointer(start: output.base + start, count: output.offset - start))
       var cursor = start
       for index in sorted.indices {
         let entry = sorted[index].entry
         output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: original[entry.lowerBound - start..<entry.upperBound - start]))
         cursor += entry.count
-      }
-    }
-    // Past 1,024 bytes the copy is on the heap either way. An array asks
-    // malloc for the bytes it holds, where the temporary allocation asks for
-    // an aligned block, which the benchmarks' allocation count reports at its
-    // rounded-up size.
-    if written.count > 1_024 {
-      [UInt8](written).withUnsafeBytes(move)
-    } else {
-      withUnsafeTemporaryAllocation(byteCount: written.count, alignment: 1) { original in
-        original.copyMemory(from: written)
-        move(from: UnsafeRawBufferPointer(original))
       }
     }
   }
