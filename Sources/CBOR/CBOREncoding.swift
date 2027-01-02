@@ -234,6 +234,7 @@ extension CBORValue {
   /// Writes the entries that `sorted` locates after `start` in `output` back from `start`, in the order of `sorted`.
   ///
   /// The copy of the entries that they are read from is a temporary allocation, which the standard library puts on the stack up to 1,024 bytes and on the heap beyond. It is made here rather than in `writeSorted(_:to:)`, whose frame stays on the stack at each level of nesting.
+  @inline(never)
   private static func move(_ sorted: UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>, from start: Int, in output: CBORWriter) {
     withUnsafeTemporaryAllocation(byteCount: output.offset - start, alignment: 1) { original in
       original.copyMemory(from: UnsafeRawBufferPointer(start: output.base + start, count: output.offset - start))
