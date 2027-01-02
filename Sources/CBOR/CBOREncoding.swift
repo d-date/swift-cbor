@@ -45,12 +45,17 @@ extension CBORValue {
     var failure: CBORError?
     let size = size(.deterministic)
     let output = Self.makeData(size: size) { base in
-      var writer = CBORWriter(base)
-      do throws(CBORError) {
-        try write(to: &writer, form: .deterministic)
-        precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
-      } catch {
-        failure = error
+      // The room for the positions of map entries, shared by every level of nesting: 32 entries on the stack (1,024 bytes on a 64-bit platform), moved to the heap if the maps open at once hold more.
+      withUnsafeTemporaryAllocation(of: (key: Range<Int>, entry: Range<Int>).self, capacity: 32) { spans in
+        var writer = CBORWriter(base)
+        writer.spans = spans
+        defer { if writer.spansOnHeap { writer.spans.deallocate() } }
+        do throws(CBORError) {
+          try write(to: &writer, form: .deterministic)
+          precondition(writer.offset == size, "The sizing pass and the writing pass disagree")
+        } catch {
+          failure = error
+        }
       }
     }
     if let failure { throw failure }
@@ -162,7 +167,8 @@ extension CBORValue {
       }
     case .map(let map):
       output.writeHead(majorType: 5, argument: UInt64(map.count))
-      if form == .deterministic {
+      // A map of one entry or none is in order as it is written.
+      if form == .deterministic, map.count > 1 {
         try Self.writeSorted(map, to: &output)
       } else {
         for index in map.entries.indices {
@@ -205,30 +211,40 @@ extension CBORValue {
 
   /// Writes the entries of `map` with their keys in bytewise order of the keys' encodings: written as they come, then moved if they are out of order.
   ///
-  /// Where each entry was written is a temporary allocation, which the standard library puts on the stack up to 1,024 bytes (32 entries on a 64-bit platform) and on the heap beyond.
+  /// Where each entry was written goes in the room that ``deterministicEncoding()`` sets aside for the whole encoding, after the entries of the maps this one is nested in, and the room is given back once the entries are in order. When the room is too small it moves to a heap allocation twice as large or more, which the rest of the encoding keeps.
   private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
     let start = output.offset
-    try withUnsafeTemporaryAllocation(of: (key: Range<Int>, entry: Range<Int>).self, capacity: map.count) { (spans) throws(CBORError) in
-      for index in map.entries.indices {
-        let begin = output.offset
-        try map.entries[index].key.write(to: &output, form: .deterministic)
-        let keyEnd = output.offset
-        try map.entries[index].value.write(to: &output, form: .deterministic)
-        spans.initializeElement(at: index, to: (begin..<keyEnd, begin..<output.offset))
-      }
-      let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
-      func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
-        let common = min(a.count, b.count)
-        for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
-          return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
-        }
-        return a.count < b.count
-      }
-      guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
-      var sorted = spans  // the pointer, not the elements
-      sorted.sort { precedes($0.key, $1.key) }
-      move(sorted, from: start, in: output)
+    let first = output.spansInUse
+    output.reserveSpans(map.count)
+    defer { output.spansInUse = first }
+    for index in map.entries.indices {
+      let begin = output.offset
+      try map.entries[index].key.write(to: &output, form: .deterministic)
+      let keyEnd = output.offset
+      try map.entries[index].value.write(to: &output, form: .deterministic)
+      // Read the room again: a map nested in the key or the value may have moved it.
+      output.spans.initializeElement(at: first + index, to: (begin..<keyEnd, begin..<output.offset))
     }
+    sort(UnsafeMutableBufferPointer(rebasing: output.spans[first..<first + map.count]), from: start, in: output)
+  }
+
+  /// Moves the entries that `spans` locates after `start` in `output` into the order of their keys' encodings, if they are out of it.
+  ///
+  /// It is a function of its own, kept out of line, so that the frame `writeSorted(_:to:)` keeps on the stack at each level of nesting holds nothing the sort needs.
+  @inline(never)
+  private static func sort(_ spans: UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>, from start: Int, in output: CBORWriter) {
+    let bytes = UnsafeRawBufferPointer(start: output.base, count: output.offset)
+    func precedes(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
+      let common = min(a.count, b.count)
+      for index in 0..<common where bytes[a.lowerBound + index] != bytes[b.lowerBound + index] {
+        return bytes[a.lowerBound + index] < bytes[b.lowerBound + index]
+      }
+      return a.count < b.count
+    }
+    guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
+    var sorted = spans  // the pointer, not the elements
+    sorted.sort { precedes($0.key, $1.key) }
+    move(sorted, from: start, in: output)
   }
 
   /// Writes the entries that `sorted` locates after `start` in `output` back from `start`, in the order of `sorted`.
@@ -307,9 +323,34 @@ extension CBORValue {
 private struct CBORWriter {
   let base: UnsafeMutablePointer<UInt8>
   var offset = 0
+  /// The room that ``CBORValue/deterministicEncoding()`` sets aside for where the entries of the maps being sorted were written; empty in the other forms.
+  var spans = UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>(start: nil, count: 0)
+  /// How many of `spans`, from the start, the maps being written hold.
+  var spansInUse = 0
+  /// Whether `spans` is a heap allocation of the writer's own, which ``CBORValue/deterministicEncoding()`` deallocates.
+  var spansOnHeap = false
 
   init(_ base: UnsafeMutablePointer<UInt8>) {
     self.base = base
+  }
+
+  /// Takes `count` more of `spans`, first moving the ones in use to a heap allocation twice as large or more if the rest is too small.
+  @inline(__always)
+  mutating func reserveSpans(_ count: Int) {
+    if count > spans.count - spansInUse { growSpans(count) }
+    spansInUse += count
+  }
+
+  /// Moves the ones of `spans` in use to a heap allocation with room for `count` more, twice as large as `spans` or more.
+  ///
+  /// It is kept out of line, so that `reserveSpans(_:)`, which every sorted map calls, is a comparison and an addition.
+  @inline(never)
+  mutating func growSpans(_ count: Int) {
+    let larger = UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>.allocate(capacity: Swift.max(2 * spans.count, spansInUse + count))
+    if spansInUse > 0 { larger.baseAddress!.initialize(from: spans.baseAddress!, count: spansInUse) }
+    if spansOnHeap { spans.deallocate() }
+    spans = larger
+    spansOnHeap = true
   }
 
   mutating func append(_ byte: UInt8) {
