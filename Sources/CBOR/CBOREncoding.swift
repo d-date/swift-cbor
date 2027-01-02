@@ -205,7 +205,7 @@ extension CBORValue {
 
   /// Writes the entries of `map` with their keys in bytewise order of the keys' encodings: written as they come, then moved if they are out of order.
   ///
-  /// Where each entry was written, and the copy of the entries that moving them reads, are temporary allocations, which the standard library puts on the stack up to 1,024 bytes each (32 entries on a 64-bit platform) and on the heap beyond.
+  /// Where each entry was written is a temporary allocation, which the standard library puts on the stack up to 1,024 bytes (32 entries on a 64-bit platform) and on the heap beyond.
   private static func writeSorted(_ map: CBORMap, to output: inout CBORWriter) throws(CBORError) {
     let start = output.offset
     try withUnsafeTemporaryAllocation(of: (key: Range<Int>, entry: Range<Int>).self, capacity: map.count) { (spans) throws(CBORError) in
@@ -227,14 +227,33 @@ extension CBORValue {
       guard spans.count > 1, (1..<spans.count).contains(where: { precedes(spans[$0].key, spans[$0 - 1].key) }) else { return }
       var sorted = spans  // the pointer, not the elements
       sorted.sort { precedes($0.key, $1.key) }
-      withUnsafeTemporaryAllocation(byteCount: output.offset - start, alignment: 1) { original in
-        original.copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes[start..<output.offset]))
-        var cursor = start
-        for index in spans.indices {
-          let entry = spans[index].entry
-          output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: original[entry.lowerBound - start..<entry.upperBound - start]))
-          cursor += entry.count
-        }
+      move(sorted, from: start, in: output)
+    }
+  }
+
+  /// Writes the entries that `sorted` locates after `start` in `output` back from `start`, in the order of `sorted`.
+  ///
+  /// The copy of the entries that they are read from is a temporary allocation up to 1,024 bytes, which the standard library puts on the stack, and an array beyond. It is made here rather than in `writeSorted(_:to:)`, whose frame stays on the stack at each level of nesting.
+  private static func move(_ sorted: UnsafeMutableBufferPointer<(key: Range<Int>, entry: Range<Int>)>, from start: Int, in output: CBORWriter) {
+    let written = UnsafeRawBufferPointer(start: output.base + start, count: output.offset - start)
+    func move(from original: UnsafeRawBufferPointer) {
+      var cursor = start
+      for index in sorted.indices {
+        let entry = sorted[index].entry
+        output.copy(at: cursor, UnsafeRawBufferPointer(rebasing: original[entry.lowerBound - start..<entry.upperBound - start]))
+        cursor += entry.count
+      }
+    }
+    // Past 1,024 bytes the copy is on the heap either way. An array asks
+    // malloc for the bytes it holds, where the temporary allocation asks for
+    // an aligned block, which the benchmarks' allocation count reports at its
+    // rounded-up size.
+    if written.count > 1_024 {
+      [UInt8](written).withUnsafeBytes(move)
+    } else {
+      withUnsafeTemporaryAllocation(byteCount: written.count, alignment: 1) { original in
+        original.copyMemory(from: written)
+        move(from: UnsafeRawBufferPointer(original))
       }
     }
   }
