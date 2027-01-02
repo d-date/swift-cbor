@@ -99,10 +99,11 @@ extension CBORValue {
     case .text(let value):
       Self.headSize(UInt64(value.utf8.count)) + value.utf8.count
     case .array(let elements):
-      elements.reduce(Self.headSize(UInt64(elements.count))) { $0 + $1.size(form) }
+      // Indices rather than an iterator, which would retain the storage.
+      elements.indices.reduce(Self.headSize(UInt64(elements.count))) { $0 + elements[$1].size(form) }
     case .map(let map):
-      map.reduce(Self.headSize(UInt64(map.count))) {
-        $0 + $1.key.size(form) + $1.value.size(form)
+      map.entries.indices.reduce(Self.headSize(UInt64(map.count))) {
+        $0 + map.entries[$1].key.size(form) + map.entries[$1].value.size(form)
       }
     case .tagged(let tag, let value):
       Self.headSize(tag) + value.size(form)
@@ -156,17 +157,17 @@ extension CBORValue {
       }
     case .array(let elements):
       output.writeHead(majorType: 4, argument: UInt64(elements.count))
-      for element in elements {
-        try element.write(to: &output, form: form)
+      for index in elements.indices {
+        try elements[index].write(to: &output, form: form)
       }
     case .map(let map):
       output.writeHead(majorType: 5, argument: UInt64(map.count))
       if form == .deterministic {
         try Self.writeSorted(map, to: &output)
       } else {
-        for entry in map {
-          try entry.key.write(to: &output, form: form)
-          try entry.value.write(to: &output, form: form)
+        for index in map.entries.indices {
+          try map.entries[index].key.write(to: &output, form: form)
+          try map.entries[index].value.write(to: &output, form: form)
         }
       }
     case .tagged(let tag, let value):
