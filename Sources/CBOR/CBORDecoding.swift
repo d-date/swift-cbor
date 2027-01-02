@@ -211,8 +211,8 @@ package struct CBORValueDecoder {
     case 5:
       // The value is read before the key is checked, as `map(_:)` does, so
       // input with both a bad value and a repeated key throws the same case.
-      var keys = CBORMap()
       guard let count = try length(info) else {
+        var keys = CBORMap()
         while let key = try decodeOrBreak() {
           try skip()
           try keys.appendUnchecked(key, .null)
@@ -220,6 +220,8 @@ package struct CBORValueDecoder {
         break
       }
       guard count <= (data.count - offset) / 2 else { throw .truncated }
+      // Sized as `map(_:)` sizes its entries, so the keys take one allocation.
+      var keys = CBORMap(minimumCapacity: reservation(for: count, bytesEach: 2))
       for _ in 0..<count {
         let key = try decode()
         try skip()
