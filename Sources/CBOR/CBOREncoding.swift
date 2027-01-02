@@ -222,7 +222,7 @@ extension CBORValue {
       try map.entries[index].key.write(to: &output, form: .deterministic)
       let keyEnd = output.offset
       try map.entries[index].value.write(to: &output, form: .deterministic)
-      // Read the room again: a map nested in the value may have moved it.
+      // Read the room again: a map nested in the key or the value may have moved it.
       output.spans.initializeElement(at: first + index, to: (begin..<keyEnd, begin..<output.offset))
     }
     sort(UnsafeMutableBufferPointer(rebasing: output.spans[first..<first + map.count]), from: start, in: output)

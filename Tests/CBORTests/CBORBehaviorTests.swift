@@ -388,6 +388,10 @@ import Testing
   @Test func nestedMapsAreSortedToo() throws {
     let value: CBORValue = ["b": ["y": 1, "x": 2], "a": [["d": 1, "c": 2]]]
     #expect(try value.deterministicEncoding() == hex("a26161" + "81a2616302616401" + "6162a2617802617901"))
+    // Maps of 33 entries move the room for where entries were written from the stack to the heap at the first level and to a larger allocation there at the second, and maps of 5 entries at the seventh level and the thirteenth.
+    for (value, sorted) in [Self.nestedMaps(count: 33, levels: 3), Self.nestedMaps(count: 5, levels: 14)] {
+      #expect(try value.deterministicEncoding() == sorted.encoded)
+    }
   }
 
   static let shortestFloats: [(CBORValue, String)] = [
