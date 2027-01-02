@@ -103,14 +103,14 @@ public struct CBORMap: Hashable, Sendable, Sequence {
   }
 
   /// For keys that cannot hold a ``CBORValue/raw(_:)`` item, such as the decoder's.
-  mutating func appendUnchecked(_ key: CBORValue, _ value: CBORValue) throws(CBORError) {
+  mutating func appendUnchecked(_ key: consuming CBORValue, _ value: consuming CBORValue) throws(CBORError) {
     // A case that changes its table first sets `lookup` to `.scan`, so that
     // the table has one owner and is not copied.
     switch lookup {
     case .positions(var positions):
-      guard positions[key] == nil else { throw .duplicateMapKey }
+      guard positions[copy key] == nil else { throw .duplicateMapKey }
       lookup = .scan
-      positions[key] = entries.count
+      positions[copy key] = entries.count
       lookup = .positions(positions)
     case .hashes(var hashes):
       let hash = key.hashValue
