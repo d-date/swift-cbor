@@ -62,14 +62,14 @@ import Testing
 
   /// A Dispatch worker thread's 512 KB stack still decodes, compares, hashes and encodes a value at the default depth. Under WASI it runs on the main stack, since wasip1 has no threads.
   ///
-  /// Deterministic encoding sorts maps of 64 entries with the sort's merge, which allocates, and keeps the positions of up to 32 entries, and a copy of up to 1,024 bytes of entries, on the stack.
+  /// Deterministic encoding sorts maps of 64 entries with the sort's merge, which allocates, and copies up to 1,024 bytes of entries on the stack. It keeps the positions of the entries of every map it is writing in one room of 32 entries on the stack, which moves to a larger one on the heap when the maps open at once hold more: maps of 5 entries take 30 of the 32 over six levels and move it at the seventh, maps of 32 entries take all 32 at the first level and move it at the second, and maps of 64 entries move it at the first.
   @Test func theDefaultDepthFitsASmallStack() async throws {
     let deepestArray = Data(repeating: 0x81, count: 63) + hex("80")
     let deepestMap = Data((0..<31).flatMap { _ in [0xA1, 0x00] }) + hex("a0")
     // The 32 keys take 40 bytes and 31 of their values one byte each.
     let padding = CBORValue.bytes(Data(count: 950))
     #expect(Self.nestedMaps(count: 32, innermost: padding, levels: 1).sorted.encoded.count == 2 + 1_024)
-    let sortedMaps = [Self.nestedMaps(count: 64), Self.nestedMaps(count: 32, innermost: padding)]
+    let sortedMaps = [Self.nestedMaps(count: 64), Self.nestedMaps(count: 32, innermost: padding), Self.nestedMaps(count: 5)]
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       let thread = Thread {
         for data in [deepestArray, deepestMap] {
